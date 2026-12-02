@@ -457,9 +457,9 @@ permissions, so use an appropriately scoped inference profile. API keys and
 credentials already supplied through the environment do not need this opt-in.
 
 OpenCode sessions cannot write Git hooks, other than Git's `*.sample` files, in
-any repository or in the active hooks folder of the launch folder, so hook
-managers such as husky, lefthook and pre-commit cannot install hooks inside them;
-run their install commands outside the guard. A `core.hooksPath` that is home, a
+any repository. The active hooks folder of a selected project is also protected
+when the Guard List uses literal ALLOW entries. Run the install commands for
+hook managers such as husky, lefthook and pre-commit outside the guard. A `core.hooksPath` that is home, a
 system folder or contains the launch folder refuses the launch.
 Inside OpenCode sessions, routine Git work is allowed: per-file `git restore` and
 `git checkout -- <file>`, `git stash drop`, `git branch -D`, `git tag -d`, merge
@@ -477,7 +477,7 @@ script. Only shell commands are checked; the file tools are not. Your own
 launch; the `paranoid` level, if you set it, stays.
 
 
-### Grant only the project you start OpenCode in
+### Grant only the project you start OpenCode or Grok in
 
 `@project` is an ALLOW entry for the folder a session was started for, so one
 list grants each session its own project instead of a fixed folder. It is off
@@ -495,13 +495,17 @@ ALLOW
   and a path with spaces all work. A subcommand (`run`, `serve`, ...) or an
   option value is never taken as the project. `opencode run --dir <folder>`
   uses that folder.
+- Grok takes its project from `--cwd <folder>` or `--cwd=<folder>`. Arguments
+  after `--` are passed through, including a literal `--cwd`.
 - With no project argument, `@project` is the Git top level of the folder you
   start in, else that folder. Symlinks are resolved first, and a protected name
   inside the project that is a symlink is handled as in the launch folder.
 - A final `--help`, `-h`, `--version` or `-v` (with no `--` before it) and
   OpenCode's updater skip `@project` and can run from your home folder. Agent
   Guard reads the OpenCode version under confinement before treating bare
-  `update` as V2 maintenance.
+  `update` as V2 maintenance. Grok also skips the project for a final help or
+  version flag. A flag used as a prompt value or passed after `--` keeps the
+  session's project.
 - Each launch uses its own rules, so two sessions in different projects each
   write only their own project.
 - Linked worktrees and checkouts with a separate Git directory grant the
@@ -525,9 +529,9 @@ ALLOW
   does not know when a word follows it, because the word could be the project;
   write `--option=value`.
 - A project folder that does not exist, and `@project` under READ ONLY or DENY,
-  are skipped and logged. `last-launch-opencode.log` records what `@project`
-  resolved to and any refusal.
-- Pi, OMP and Grok do not use `@project` yet; they skip it.
+  are skipped and logged. See `last-launch-opencode.log` or
+  `last-launch-grok.log` for the resolved folder and any refusal.
+- Pi and OMP use their own project boundary.
 
 #### `@project` in the desktop app
 
@@ -754,9 +758,9 @@ fails inside them; use HTTPS remotes, or set `AGENT_GUARD_SSH_AGENT=allow`
 outside the guard before starting Grok.
 
 Grok sessions cannot write Git hooks, other than Git's `*.sample` files, in any
-repository or in the active hooks folder of the launch folder, so hook managers
-such as husky, lefthook and pre-commit cannot install hooks inside them; run their
-install commands outside the guard. A `core.hooksPath` that is home, a system
+repository. The active hooks folder for the Grok working directory, including
+a directory selected with `--cwd`, is also protected. Run the install commands
+for hook managers such as husky, lefthook and pre-commit outside the guard. A `core.hooksPath` that is home, a system
 folder or contains the launch folder refuses the launch.
 
 Run these outside the guard, with Grok's own executable (`~/.grok/bin/grok`, or
