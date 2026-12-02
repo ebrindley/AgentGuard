@@ -70,7 +70,7 @@ ag_grok_runtime_removed() {
 ag_grok_check_release() {
   local -x AGENT_GUARD_GROK_RUNTIME_REMOVED=0
   ag_grok_runtime_removed && AGENT_GUARD_GROK_RUNTIME_REMOVED=1
-  "$1/launch" --harness grok check "${@:2}"
+  ag_scratch_run "$1/launch" --harness grok check "${@:2}"
 }
 
 ag_h_grok_prepare() {

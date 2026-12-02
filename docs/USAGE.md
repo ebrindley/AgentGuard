@@ -457,9 +457,9 @@ permissions, so use an appropriately scoped inference profile. API keys and
 credentials already supplied through the environment do not need this opt-in.
 
 OpenCode sessions cannot write Git hooks, other than Git's `*.sample` files, in
-any repository or in the active hooks folder of the launch folder, so hook
-managers such as husky, lefthook and pre-commit cannot install hooks inside them;
-run their install commands outside the guard. A `core.hooksPath` that is home, a
+any repository. The active hooks folder of a selected project is also protected
+when the Guard List uses literal ALLOW entries. Run the install commands for
+hook managers such as husky, lefthook and pre-commit outside the guard. A `core.hooksPath` that is home, a
 system folder or contains the launch folder refuses the launch.
 Inside OpenCode sessions, routine Git work is allowed: per-file `git restore` and
 `git checkout -- <file>`, `git stash drop`, `git branch -D`, `git tag -d`, merge
@@ -477,7 +477,7 @@ script. Only shell commands are checked; the file tools are not. Your own
 launch; the `paranoid` level, if you set it, stays.
 
 
-### Grant only the project you start OpenCode in
+### Grant only the project you start OpenCode or Grok in
 
 `@project` is an ALLOW entry for the folder a session was started for, so one
 list grants each session its own project instead of a fixed folder. It is off
@@ -495,13 +495,17 @@ ALLOW
   and a path with spaces all work. A subcommand (`run`, `serve`, ...) or an
   option value is never taken as the project. `opencode run --dir <folder>`
   uses that folder.
+- Grok takes its project from `--cwd <folder>` or `--cwd=<folder>`. Arguments
+  after `--` are passed through, including a literal `--cwd`.
 - With no project argument, `@project` is the Git top level of the folder you
   start in, else that folder. Symlinks are resolved first, and a protected name
   inside the project that is a symlink is handled as in the launch folder.
 - A final `--help`, `-h`, `--version` or `-v` (with no `--` before it) and
   OpenCode's updater skip `@project` and can run from your home folder. Agent
   Guard reads the OpenCode version under confinement before treating bare
-  `update` as V2 maintenance.
+  `update` as V2 maintenance. Grok also skips the project for a final help or
+  version flag. A flag used as a prompt value or passed after `--` keeps the
+  session's project.
 - Each launch uses its own rules, so two sessions in different projects each
   write only their own project.
 - Linked worktrees and checkouts with a separate Git directory grant the
@@ -525,9 +529,9 @@ ALLOW
   does not know when a word follows it, because the word could be the project;
   write `--option=value`.
 - A project folder that does not exist, and `@project` under READ ONLY or DENY,
-  are skipped and logged. `last-launch-opencode.log` records what `@project`
-  resolved to and any refusal.
-- Pi, OMP and Grok do not use `@project` yet; they skip it.
+  are skipped and logged. See `last-launch-opencode.log` or
+  `last-launch-grok.log` for the resolved folder and any refusal.
+- Pi and OMP use their own project boundary.
 
 #### `@project` in the desktop app
 
@@ -607,8 +611,8 @@ policy and exceptions are in [SECURITY.md](../SECURITY.md#pi-and-omp).
 
 Pi and OMP check shell commands with cc-safety-net, under the same policy as
 OpenCode (DESIGN.md decision D13). Each verdict is allow or refuse, with one
-confirmation: a command that would delete a whole Git repository below the
-folder it runs in, or that repository's `.git`, asks you first (DESIGN.md
+confirmation: an `rm` command recognized as deleting a whole Git repository directly
+inside the working folder, or that repository's `.git`, asks you first (DESIGN.md
 decision D18). OpenCode 2 shows its permission prompt and Pi its confirm dialog.
 The command is refused, with a message that you can run it outside the guard,
 where no one can be asked: OpenCode 1, a session with no user interface, and an
@@ -644,8 +648,9 @@ when the Git rules did not load, or rerun the installer when cc-safety-net fails
 to load. When the installed release is already the latest, `agent-guard update`
 only runs `doctor` and repairs nothing; see
 [Release channels](OPERATIONS.md#release-channels). Seatbelt supplies the
-enforcement boundary. A direct launch of the real Pi/OMP executable is unguarded
-and refuses every tool call, because it has no session copy; see
+enforcement boundary. A direct launch of the real Pi/OMP executable runs
+outside the guard. If the runtime loads the extension, its missing session copy
+causes the extension to refuse tool calls. See
 [unguarded execution and maintenance](OPERATIONS.md#running-pi-or-omp-without-the-guard).
 
 Set up Pi credentials outside the guard before the first guarded session: Pi
@@ -713,8 +718,25 @@ When the installer finds Grok, `grok` in a new terminal window, `~/.local/bin/gr
 and Agent Guard's `bin/grok` start Grok inside the guard with `--sandbox off`:
 Grok's own sandbox profiles block the keychain, so `gh` and `git` over https fail
 under them, and Agent Guard's profile takes their place. The Guard List applies as
-for OpenCode, and so does nothing else of OpenCode's: there is no plugin, and no
-command checker runs, so Seatbelt is the only layer.
+for OpenCode. Interactive and single-prompt Grok sessions run without Agent
+Guard's command checker. The terminal prints a warning on startup.
+
+For a local `grok agent stdio` session on Grok 1.0.97, Agent Guard adds a
+process-local plugin with `--plugin-dir`. It uses a Homebrew Node installation
+and the same protected session policy as the other checkers. When Grok calls
+the hook, it checks shell commands, refuses incomplete input, and refuses a
+repository deletion that would need human confirmation. In a disposable
+1.0.97 session, an Agent Client Protocol client received a result for `pwd` and
+the hook refused a `git config core.hooksPath` write. That run used the
+process-local plugin and cc-safety-net 2.9.0. Grok does not confirm hook loading to
+the launcher. Treat shell commands and repository
+deletions in every such session as potentially unchecked. Agent Client Protocol
+clients can route stderr to their own log. Check
+`~/Agent Guard/last-launch-grok.log` for the latest standalone launch's checker
+warning. Nested and peer launches write their warning to stderr.
+
+The plugin and its policy copy stay in protected session state for the rest
+of the current boot. Supported launches prune copies from earlier boots at most once a day.
 
 Grok can write the folders the Guard List allows, `~/.grok` apart from the files
 below, and its caches. It authors skills, agents, workflows, rules, `AGENTS.md`,
@@ -736,9 +758,9 @@ fails inside them; use HTTPS remotes, or set `AGENT_GUARD_SSH_AGENT=allow`
 outside the guard before starting Grok.
 
 Grok sessions cannot write Git hooks, other than Git's `*.sample` files, in any
-repository or in the active hooks folder of the launch folder, so hook managers
-such as husky, lefthook and pre-commit cannot install hooks inside them; run their
-install commands outside the guard. A `core.hooksPath` that is home, a system
+repository. The active hooks folder for the Grok working directory, including
+a directory selected with `--cwd`, is also protected. Run the install commands
+for hook managers such as husky, lefthook and pre-commit outside the guard. A `core.hooksPath` that is home, a system
 folder or contains the launch folder refuses the launch.
 
 Run these outside the guard, with Grok's own executable (`~/.grok/bin/grok`, or

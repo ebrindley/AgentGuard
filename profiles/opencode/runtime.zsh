@@ -93,6 +93,7 @@ opencode_project_arg() {
   local arg name next unknown= command dir= letters letter
   integer i=1 end=0
   local -a args=("$@") positional
+  typeset -ga opencode_possible_projects=()
   typeset -g opencode_browser_needed=0 opencode_subcommand= opencode_attached=0
   local -a commands=(completion acp mcp attach run debug providers auth agent upgrade update uninstall serve web
                      models stats export import github pr session plugin plug db service api mini reload pair)
@@ -143,11 +144,14 @@ opencode_project_arg() {
   if (( ${commands[(Ie)$command]} )); then
     [[ $command != auth || ${positional[2]:-} != login ]] || opencode_browser_needed=1
     opencode_subcommand=$command
+    # These words can name a V1 project while V2 treats them as commands.
+    [[ $command != (api|mini|pair|reload|service|update) ]] || opencode_possible_projects=("$command")
     REPLY=
     [[ $command == run && $opencode_attached == 0 ]] && REPLY=$dir
     return 0
   fi
   if [[ -n $unknown ]]; then
+    opencode_possible_projects=("${positional[@]}")
     REPLY="cannot tell whether the word after $unknown is the project; write $unknown=<value>"
     return 1
   fi

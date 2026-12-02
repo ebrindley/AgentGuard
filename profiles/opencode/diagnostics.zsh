@@ -70,7 +70,7 @@ ag_diagnose() {
   local out p want got installed=unknown version=unknown active=unknown rid=unknown
   local stamp_state=absent consistent=true ownership='[]' ownership_state=absent preference=unspecified preference_state=absent
   local events='[]' event_state=absent latest=null rulebook=absent snapshot='{"state":"absent","observation":"cached"}' snapshot_at
-  local configs='[]' label classification klass summary report rel launch_failures='{"state":"unavailable"}' launch_stage launch_at
+  local configs='[]' label classification klass summary report rel launch_failures='{}' launch_stage launch_at harness log inventory=
   local -a rows v config_files config_labels
   local -A files totals missing changed extra link_missing link_changed
   integer bad=0 excluded=0 now
@@ -97,7 +97,7 @@ ag_diagnose() {
   active=$(/usr/bin/jq -nr --arg v "$active" --arg re "$release_re" '$v | if test($re) then . else "unknown" end')
   if [[ -e $stamp || -L $stamp ]]; then
     stamp_state=error
-    if ag_diag_size "$stamp" 2097152 && ag_diag_single "$stamp" && /usr/bin/jq -e --arg current "$engine/current" --arg bin "$engine/bin" --arg re "$release_re" '
+    if ag_diag_size "$stamp" 2097152 && inventory=$(ag_read_harness_inventory "$stamp") && /usr/bin/jq -e --arg current "$engine/current" --arg bin "$engine/bin" --arg re "$release_re" '
         type == "object" and (.files|type)=="object" and (.links|type)=="object"
         and (.files|length)<=10000 and (.links|length)<=1000
         and all(.files|to_entries[]; (.key|explode|all(.>=32 and .!=127)) and (.value|type)=="string" and (.value|test("^[a-f0-9]{64}$")))
@@ -212,21 +212,25 @@ ag_diagnose() {
       latest=$(/usr/bin/jq -cn --argjson e "$events" '[$e[].timestamp|select(.!=null)]|if length==0 then null else max end')
     fi
   fi
-  if ag_diag_size "$home/Agent Guard/last-launch-opencode.log" 1048576; then
-    launch_stage=$(/usr/bin/tail -64 "$home/Agent Guard/last-launch-opencode.log" 2>/dev/null |
+  [[ $stamp_state == valid ]] || inventory=$'opencode\ngrok'
+  for harness in ${(f)inventory}; do
+    [[ $harness == (grok|opencode) ]] || continue
+    log="$home/Agent Guard/last-launch-$harness.log"
+    ag_diag_size "$log" 1048576 || continue
+    launch_stage=$(/usr/bin/tail -64 "$log" 2>/dev/null |
       /usr/bin/awk '/^agent-guard-stage:(initialization|configuration|checker-preparation|host-launch|plugin-readiness)$/ {stage=$0} END {sub(/^agent-guard-stage:/,"",stage); print stage}')
     if [[ $launch_stage == (initialization|configuration|checker-preparation|host-launch|plugin-readiness) ]]; then
-      launch_at=$(/usr/bin/stat -f %m "$home/Agent Guard/last-launch-opencode.log" 2>/dev/null)
+      launch_at=$(/usr/bin/stat -f %m "$log" 2>/dev/null)
       [[ $launch_at == <-> ]] || launch_at=0
-      launch_failures=$(/usr/bin/jq -cn --arg stage "$launch_stage" --argjson at "$launch_at" '{state:"cached",advisory:true,origin:"last-launch-log",stage:$stage,timestamp:($at*1000)}')
+      launch_failures=$(/usr/bin/jq -cn --argjson prior "$launch_failures" --arg h "$harness" --arg stage "$launch_stage" --argjson at "$launch_at" '$prior + {($h):{state:"cached",advisory:true,origin:"last-launch-log",stage:$stage,timestamp:($at*1000)}}')
     fi
-  fi
+  done
   (( bad )) && consistent=false
   report=$(/usr/bin/jq -cn --argjson ok "$consistent" --arg rid "$rid" --arg installed "$installed" --arg active "$active" --arg version "$version" --arg stamp "$stamp_state" --argjson drift "$summary" --argjson excluded "$excluded" --argjson configs "$configs" --arg o "$ownership_state" --argjson ownership "$ownership" --arg preference "$preference" --arg ps "$preference_state" --arg r "$rulebook" --argjson snapshot "$snapshot" --argjson failures "$launch_failures" --arg ev "$event_state" --argjson events "$events" --argjson latest "$latest" --argjson now "$now" '
     {schemaVersion:1, collectedAt:($now*1000), readOnly:true,
      installation:{consistent:$ok, stamp:$stamp, loadedRelease:$rid, installedRelease:$installed, currentRelease:$active, installedVersion:$version, drift:$drift, excludedEntries:$excluded, observation:"static_file"},
      permissions:{ownershipState:$o, ownership:$ownership, globalConfigs:$configs, approvalPreference:{state:$ps, value:$preference, observation:"configured_intent"}, effectiveRules:{state:"not_observable", remediation:"run-doctor-or-session-status"}, desktopAutoMode:{state:"not_observable", remediation:"use-native-auto-accept"}},
-     components:{rulebook:{classification:$r, observation:"static_file", readiness:"not_probed"}, lastLaunchSnapshot:$snapshot, runtimeHealth:{state:"not_observable"}, sandbox:{state:"not_probed"}, engineInitialization:{state:"not_probed"}, launcherFailures:$failures},
+     components:{rulebook:{classification:$r, observation:"static_file", readiness:"not_probed"}, lastLaunchSnapshot:$snapshot, runtimeHealth:{state:"not_observable"}, sandbox:{state:"not_probed"}, engineInitialization:{state:"not_probed"}, launcherFailures:($failures.opencode // {state:"unavailable"}), launcherFailuresByHarness:$failures},
      recentFailures:{state:$ev, advisory:true, observation:"cached", latestTimestamp:$latest, events:$events},
      exitMeaning:"installation-consistency"}') || return 1
   if [[ ${1:-} == --json ]]; then
@@ -240,7 +244,7 @@ ag_diagnose() {
       "Permission ownership: \(.permissions.ownershipState)", (.permissions.ownership[]|"  \(.source) \(.key): \(.action)"),
       "Approval preference: \(.permissions.approvalPreference.value) (configured intent)",
       "Rulebook file: \(.components.rulebook.classification) (static; readiness not probed)",
-      (.components.launcherFailures | if .state == "cached" then "Launcher failure stage: \(.stage) (cached)" else empty end),
+      (.components.launcherFailuresByHarness | to_entries[] | "\(.key) launcher failure stage: \(.value.stage) (cached)"),
       "Save this report before running agent-guard doctor for a live check",
       "Runtime health, effective permissions, desktop auto mode: not observable",
       "Recent failures: \(.recentFailures.state); advisory cached observations", (.recentFailures.events[]|"  \(.layer)/\(.stage): \(.code); rule \(.ruleId); errno \(.errno); remediation \(.remediation)")'

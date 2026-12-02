@@ -13,8 +13,8 @@ command -v node >/dev/null || { print -ru2 'Node is required for the release ser
 
 mode=${1:-all}
 case $mode in
-  all|drift|removed) ;;
-  *) print -ru2 'usage: test/grok-install.sh [drift|removed]'; exit 2 ;;
+  all|drift|removed|project) ;;
+  *) print -ru2 'usage: test/grok-install.sh [drift|removed|project]'; exit 2 ;;
 esac
 
 source_root=${0:A:h:h}
@@ -46,7 +46,7 @@ nodebin="$run/nodebin"
 base="$fakebin:$nodebin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 build "$source_root" 0.0.1 || { print -ru2 'cannot build v0.0.1'; finish }
-if [[ $mode != drift ]]; then
+if [[ $mode != (drift|project) ]]; then
   build "$source_root" 0.0.2 || { print -ru2 'cannot build v0.0.2'; finish }
 fi
 print -r -- v0.0.1 > "$served/latest.txt"
@@ -91,6 +91,19 @@ grok_state() {
   [[ -L $state/grok-replaced/grok ]] && print -r -- "replaced -> $(/usr/bin/readlink "$state/grok-replaced/grok")" || print -r -- "replaced absent"
 }
 
+project_doctor() {
+  local list="$home/Agent Guard/Guard List.txt" l rc
+  /bin/cp "$list" "$run/list-before-doctor"
+  print -r -- $'ALLOW\n@project\nREAD ONLY\nDENY' > "$list"
+  (cd -q -- "$home" && ag doctor)
+  rc=$?
+  /bin/mv "$run/list-before-doctor" "$list"
+  (( rc == 0 )) && pass 'doctor passes from home with @project enabled' || { fail "doctor (exit $rc)"; show }
+  for l in "ok   ~/.local/bin/grok links to Agent Guard's launcher" 'ok   grok in a new terminal window resolves to' 'ok   grok in zsh -c resolves to' 'ok   Grok executable' 'ok   Grok settings write denied' 'ok   Grok launch configuration disables the sandbox and updater and requests no shared leader'; do
+    /usr/bin/grep -qF -- "$l" "$run/out" && pass "doctor: $l" || { fail "doctor lacks: $l"; show }
+  done
+}
+
 launcher_drift() {
   local rc
   label=drift
@@ -133,6 +146,7 @@ if [[ $mode != all ]]; then
   case $mode in
     drift) launcher_drift ;;
     removed) removed_runtime ;;
+    project) project_doctor ;;
   esac
   stop_release_server
   end_run
@@ -146,12 +160,7 @@ rid=$(<"$engine/current/RELEASE")
   pass 'grok --version runs the real executable through the guard' || fail 'launch through the link'
 [[ $("$lb/grok" -p hi) == 'argv:--sandbox|off|-p|hi' ]] && pass 'the arguments reach it with --sandbox off' || fail 'arguments'
 [[ -f $engine/current/profiles/grok/args.zsh && -x $engine/current/bin/grok ]] && pass "the release holds Grok's files and bin/grok" || fail 'release files'
-ag doctor
-rc=$?
-(( rc == 0 )) && pass 'doctor passes' || { fail "doctor (exit $rc)"; show }
-for l in "ok   ~/.local/bin/grok links to Agent Guard's launcher" 'ok   grok in a new terminal window resolves to' 'ok   grok in zsh -c resolves to' 'ok   Grok executable' 'ok   Grok settings write denied' 'ok   Grok runs locally'; do
-  /usr/bin/grep -qF -- "$l" "$run/out" && pass "doctor: $l" || { fail "doctor lacks: $l"; show }
-done
+project_doctor
 ag version
 (( $? == 0 )) && pass 'version: no drift' || { fail 'version reports drift'; show }
 

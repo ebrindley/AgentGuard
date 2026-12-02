@@ -19,7 +19,7 @@ API and server lifecycle; see [OpenCode versions](docs/USAGE.md#opencode-version
 |---|---|---|---|
 | OpenCode | ALLOW folders, ordinary global configuration and skills, and runtime/cache/temp locations | Fixed credential-path and `.env` denies, plus DENY entries | Applies |
 | Pi / OMP | Launched project and permitted runtime/cache/temp locations | Fixed credential-path and `.env` denies | Does not apply |
-| Grok | ALLOW folders, `~/.grok` apart from its settings, hooks and executables, and cache/temp locations | Fixed credential-path and `.env` denies | Applies |
+| Grok | ALLOW folders, `~/.grok` apart from its settings, hooks and executables, and cache/temp locations | Fixed credential-path and `.env` denies, plus DENY entries | Applies |
 
 Guard files remain write-protected. OpenCode can maintain its ordinary
 configuration, plugins, MCPs, skills and dependencies under the sandbox.
@@ -29,13 +29,15 @@ inside permitted write locations can still be changed or deleted; keep backups
 and review changes before running them outside the guard. Reads outside the
 applicable denies remain broad. The operating system sandbox is the enforcement
 boundary; plugins and analyzers cannot replace it. OpenCode, Pi and OMP check
-shell commands with cc-safety-net; Grok sessions run no command checker.
+shell commands with cc-safety-net. Ordinary Grok sessions run without a checker.
+Grok 1.0.97 local agent stdio has handled the shell hook in a native session.
+The launcher warns because Grok does not report whether each session loaded it.
 
 ## Install and first run
 
 Requires macOS 15 or later and an installed agent. For OpenCode, install the
-CLI or desktop app. Pi/OMP also require Node on PATH outside folders their
-sessions can write, such as a Homebrew installation. The OpenCode guard is
+CLI or desktop app. A Node-based Pi installation also requires Node on PATH
+outside folders the session can write, such as a Homebrew installation. The OpenCode guard is
 installed on every Mac; the installer adds Pi's guard when it detects Pi
 or OMP. An OMP executable stored directly at `~/.local/bin/omp` must be moved
 first; see [requirements](docs/OPERATIONS.md#requirements).

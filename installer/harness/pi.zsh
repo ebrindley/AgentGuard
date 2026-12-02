@@ -169,6 +169,16 @@ ag_pi_js_node() {
   return 1
 }
 
+# A removed external runtime can keep its binding for recovery while other harnesses update.
+ag_pi_runtime_removed() {  # pi|omp, recorded path
+  local rt=$1 target=$2 lib="$engine/current/profiles/pi/scripts/lib-ops.sh"
+  [[ $rt == (pi|omp) && $target == /* && $target == ${target:A} &&
+     $target != "$engine"/* && ! -e $target && ! -L $target && -r $lib ]] || return 1
+  ag_pi_owns_launcher "$pi_bin/$rt" || return 1
+  ag_stamp_harnesses
+  (( ${reply[(Ie)pi]} )) && ! ag_pi_write_root "$target" "$lib"
+}
+
 # ag_pi_target PATH: as agent-guard bind validates a target (bind-executable.sh,
 # validate_target), PATH canonical; REPLY = why it is refused. The loop check
 # compares with the launcher that takes the entry's place: the release's and the
@@ -349,7 +359,8 @@ ag_h_pi_staged() {
   for k in pi omp node; do
     ag_pi_conf_get $k || continue
     v=$REPLY
-    if ag_pi_target "$v"; then ag_say "ok   recorded $k=$v"
+    if ag_pi_runtime_removed "$k" "$v"; then ag_say "skip recorded $k runtime: executable removed; keeping its binding"
+    elif ag_pi_target "$v"; then ag_say "ok   recorded $k=$v"
     else ag_failed+=("FAIL recorded $k=$v in ${pi_conf/#$home/~} is no longer usable: $REPLY; record it again with agent-guard bind, then run this again"); bad=1
     fi
   done
@@ -554,6 +565,10 @@ ag_h_pi_gate() {
   ag_scratch_dir || { ag_failed+=("FAIL cannot create a folder in $REPLY"); return }
   work=$REPLY temp=${REPLY:h}
   for rt label in pi Pi omp OMP; do
+    if ag_pi_conf_get "$rt" && ag_pi_runtime_removed "$rt" "$REPLY"; then
+      ag_say "skip $rt --version through bin/$rt: recorded executable removed; keeping its binding"
+      continue
+    fi
     out=$(ag_pi_clean_env; cd "$work/project" && ag_bounded 20 /usr/bin/env "PI_PROJECT=$work/project" "TMPDIR=$temp/" "$engine/bin/$rt" --version 2>"$work/$rt.err")
     rc=$?
     err=$(<"$work/$rt.err")

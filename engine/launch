@@ -226,6 +226,7 @@ if [[ -n $inside ]]; then
     fi
   else
     $args_hook "$@" || fail "$REPLY"
+    [[ $harness != grok ]] || grok_checker_warning "This nested Grok launch runs without Agent Guard's shell checker"
     set -- "${reply[@]}"
   fi
   exec "$cli" "$@"
@@ -396,9 +397,9 @@ normalize() {
 # terminal launch, every remembered and dropped folder in the app), or returns 1
 # after logging why the entry is skipped. A target the refusal list names refuses the launch;
 # it is never widened. The profile's start_hook reads the launch arguments and
-# gives the project argument OpenCode itself would open, if any.
+# gives the directory the selected CLI would open, if any.
 typeset -a projects project_names
-integer ambiguous_update=0
+integer ambiguous_update=0 project_requested=0
 opencode_v2_command=
 lexical() {
   local component resolved=/
@@ -502,8 +503,25 @@ resolve_app_projects() {
     (( ${app_lines[(Ie)$top]} )) || app_new+=("$top")
   done
 }
+# Return the directory as the harness will interpret it. OpenCode 1 joins a
+# relative argument by name. OpenCode 2 and Grok follow links before "..".
+# REPLY retains the supplied path for the grant boundary checks.
+project_arg_paths() {
+  local absolute=$1 given physical
+  if [[ $absolute == /* ]]; then given=$absolute
+  else absolute="$PWD/$absolute"; lexical "$absolute"; given=$REPLY
+  fi
+  normalize "$absolute" literal || return 1
+  physical=$REPLY
+  reply=("$physical")
+  if [[ $harness == opencode && $1 != /* ]]; then
+    normalize "$given" literal || return 1
+    [[ $REPLY == "$physical" ]] || reply=("$REPLY" "$physical")
+  fi
+  REPLY=$given
+}
 resolve_project() {
-  local arg= given top a b checkout
+  local arg= given top a checkout
   if [[ $mode == gui ]]; then
     resolve_app_projects
     reply=("${app_projects[@]}")
@@ -539,18 +557,12 @@ resolve_project() {
     fi
   fi
   if [[ -n $arg ]]; then
-    # OpenCode 1 joins a relative project to $PWD and then changes into it, so
-    # ".." is applied by name; OpenCode 2 changes into it from the working
-    # directory, so ".." follows links. A path on which they differ is refused.
-    if [[ $arg == /* ]]; then given=$arg; else lexical "$PWD/$arg"; given=$REPLY; fi
-    normalize "$given" literal && a=$REPLY || { note "skipped, not a full path: $arg"; return 1 }
-    b=$a
-    if [[ $arg != /* ]]; then normalize "$PWD/$arg" literal && b=$REPLY || { note "skipped, not a full path: $arg"; return 1 }; fi
-    if [[ $a != "$b" ]]; then
-      record "refused @project: $given resolves to $a or $b, depending on the OpenCode version"
-      fail "@project: $given resolves to $a or $b, depending on the OpenCode version; give the project as a full path"
+    project_arg_paths "$arg" || { note "skipped, not a full path: $arg"; return 1 }
+    given=$REPLY top=$reply[1]
+    if (( $#reply > 1 )); then
+      record "refused @project: $given resolves to $top or $reply[2], depending on the OpenCode version"
+      fail "@project: $given resolves to $top or $reply[2], depending on the OpenCode version; give the project as a full path"
     fi
-    top=$a
   else
     given=$PWD
     if /usr/bin/xcode-select -p >/dev/null 2>&1 &&
@@ -604,6 +616,7 @@ while IFS= read -r line || [[ -n $line ]]; do
   if [[ $line == @project ]]; then
     [[ $section == allow ]] || { note "skipped, @project is valid only under ALLOW"; continue }
     (( ! $#projects )) || { note "skipped, @project is already listed"; continue }
+    project_requested=1
     resolve_project || continue
     projects=("${reply[@]}")
     record "@project resolves to: ${(j:, :)projects:-none}"
@@ -730,11 +743,28 @@ done
 if (( ${#credential_paths} && agents )); then
   credential_rules+=('(deny network-outbound (regex #"^/private/(var/run|tmp)/com\.apple\.launchd\.[^/]+/Listeners$"))')
 fi
+# With literal grants, the CLI can still open a different project. Collect its
+# hooks bases without pinning argument paths or granting them write access.
+literal_project_hooks() {
+  local arg base
+  local -a args link_nodes
+  if [[ -n $no_project_hook ]] && $no_project_hook "${launch_args[@]}"; then return 0; fi
+  if $start_hook "${launch_args[@]}" && [[ -n $REPLY ]]; then
+    args=("$REPLY")
+  elif [[ $harness == opencode ]]; then
+    args=("${opencode_possible_projects[@]}")
+  fi
+  for arg in "${args[@]}"; do
+    project_arg_paths "$arg" || continue
+    for base in "${reply[@]}"; do [[ ! -d $base ]] || hooks_bases+=("${base:A}"); done
+  done
+}
+
 # Git hooks (docs/DESIGN.md section 3, Git hooks): a hook written in a session
 # runs outside the guard at the next git command. Writes are denied under every
 # hooks folder in a Git folder or a submodule's, except Git's inert *.sample
 # files; the folder node stays writable so git init and clone work. The active
-# hooks folder Git resolves for the launch folder, such as a core.hooksPath, is
+# hooks folder Git resolves for each selected project, such as core.hooksPath, is
 # denied whole. A path broad enough to deny the launch folder or a shared root
 # refuses the launch.
 # Twin: profiles/pi/sandbox/pi-sandbox-preamble.zsh, resolve_active_hooks; change both together.
@@ -744,8 +774,14 @@ if (( git_hooks )); then
   (require-all
     (regex #"\.git/(hooks|modules/.+/hooks)/")
     (require-not (regex #"/hooks/[^/]*\.sample$"))))')
-  # Each project's active hooks folder, as the launch folder's is without one.
-  for hooks_base in ${projects:-$PWD}; do
+  typeset -aU hooks_bases=("${projects[@]}")
+  if (( ! $#hooks_bases )); then
+    hooks_bases=("$PWD")
+    if (( ! project_requested )) && [[ $mode == (cli|profile) && -n $start_hook ]]; then
+      literal_project_hooks
+    fi
+  fi
+  for hooks_base in "${hooks_bases[@]}"; do
     active_hooks=
     if /usr/bin/xcode-select -p >/dev/null 2>&1; then
       if /usr/bin/git -C "$hooks_base" rev-parse --git-dir >/dev/null 2>&1; then
@@ -977,6 +1013,7 @@ case $mode in
       next_cli || fail "${cli_names[1]} not found"
       cli=$REPLY
       $args_hook "$@" || fail "$REPLY"
+      [[ $harness != grok ]] || grok_session_checker "${reply[@]}"
       set -- -D GUI=0 "$cli" "${reply[@]}"
     fi
     ;;
