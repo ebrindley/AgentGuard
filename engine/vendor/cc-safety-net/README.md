@@ -29,14 +29,39 @@ CC Safety Net (Coding CLI Safety Net) blocks destructive commands and access to 
 
 ## Sponsors
 
-<p align="center">
+<p><sub><a href="https://ccsafetynet.com/sponsor">Want to appear here? →</a></sub></p>
+
+<br>
+
+<details open>
+<summary>Our sponsors</summary>
+<br>
+<p>
   <a href="https://ccsafetynet.com/go/crazyrouter?from=readme"><picture><source media="(prefers-color-scheme: dark)" srcset="./.github/assets/crazyrouter-logo-dark.png"><source media="(prefers-color-scheme: light)" srcset="./.github/assets/crazyrouter-logo-light.png"><img alt="Crazyrouter" src="./.github/assets/crazyrouter-logo-light.png" height="32"></picture></a>
   <br>
   <sub><a href="https://ccsafetynet.com/go/crazyrouter?from=readme">One API for 300+ AI models, OpenAI&#8209;compatible.</a></sub>
   <img src="https://ccsafetynet.com/go/crazyrouter/view?from=readme" alt="" width="1" height="1">
 </p>
 
-<p align="center"><sub><a href="https://ccsafetynet.com/sponsor">Interested in sponsoring? →</a></sub></p>
+<br>
+
+<p>
+  <a href="https://ccsafetynet.com/go/deepsider?from=readme"><picture><source media="(prefers-color-scheme: dark)" srcset="./.github/assets/deepsider-logo-dark.png"><source media="(prefers-color-scheme: light)" srcset="./.github/assets/deepsider-logo-light.png"><img alt="DeepSider API" src="./.github/assets/deepsider-logo-light.png" height="32"></picture></a>
+  <br>
+  <sub><a href="https://ccsafetynet.com/go/deepsider?from=readme">GPT, Claude, Gemini and DeepSeek through one API key, via official channels, up to 71% off</a></sub>
+  <img src="https://ccsafetynet.com/go/deepsider/view?from=readme" alt="" width="1" height="1">
+</p>
+
+<br>
+
+<p>
+  <a href="https://ccsafetynet.com/go/fastaitoken?from=readme"><picture><source media="(prefers-color-scheme: dark)" srcset="./.github/assets/fastaitoken-logo-dark.png"><source media="(prefers-color-scheme: light)" srcset="./.github/assets/fastaitoken-logo-light.png"><img alt="FastAIToken" src="./.github/assets/fastaitoken-logo-light.png" height="32"></picture></a>
+  <br>
+  <sub><a href="https://ccsafetynet.com/go/fastaitoken?from=readme">One-stop access to Claude, GPT and DeepSeek, from 6% of list price, with company invoicing and payment.</a></sub>
+  <img src="https://ccsafetynet.com/go/fastaitoken/view?from=readme" alt="" width="1" height="1">
+</p>
+
+</details>
 
 ## How it works
 
