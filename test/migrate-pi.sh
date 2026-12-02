@@ -698,6 +698,18 @@ rc=$?
 (( rc == 0 )) && [[ -L $lb/pi && $(/usr/bin/readlink "$lb/pi") == "../$pkg" && ! -e $lb/omp && ! -e $engine ]] &&
   pass "uninstall puts npm's link back and removes omp" || { fail "uninstall (exit $rc)"; show }
 
+label='update after removing a bound Pi runtime'
+restore npm-installed
+/bin/mv -- "$home/.local/$pkg" "$run/removed-pi-runtime"
+print -r -- v0.0.2 > "$served/latest.txt"
+point= ag update
+rc=$?
+(( rc == 0 )) && [[ -L $replaced/pi ]] &&
+  /usr/bin/grep -qF 'skip pi --version through bin/pi: recorded executable removed' "$out" &&
+  /usr/bin/grep -qF "pi=$home/.local/$pkg" "$conf" &&
+  pass 'an absent bound Pi keeps its records while other harnesses update' || { fail 'update with removed Pi'; show }
+print -r -- v0.0.1 > "$served/latest.txt"
+
 label='npm replaces the legacy launch entry'
 restore npm-installed
 /bin/mv -- "$lb/pi" "$run/legacy-pi-before-npm"

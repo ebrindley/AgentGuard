@@ -532,6 +532,12 @@ the switch and names what to do.
 
 ## Updates and sessions
 
+If a previously bound Pi or OMP executable has been removed, an update keeps its
+binding and compatibility launcher and continues with the other installed runtimes.
+Direct launches and `agent-guard bind --check` report the stale binding. Rebind
+a moved executable from Terminal. An existing broken executable or Node binding
+still fails the update.
+
 OpenCode terminal and desktop, Grok, Pi and OMP launches check GitHub's latest
 stable release once before starting the agent. The lookup has a two-second total
 timeout and no retries during that launch. A failed lookup leaves startup alone.

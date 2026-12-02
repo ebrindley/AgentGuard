@@ -43,8 +43,9 @@ pi_doctor() {
   local entry_bin="$engine/bin" dir
   local conf="$home/.config/pi-sandbox-guard/executables.conf" wrec="$engine/state/wrappers.json"
   local scripts="$release/profiles/pi/scripts" jsnode= state=unbound pi_rec= omp_rec= node_rec=
-  local p rel rt label rec out err want sum sev work darwin_temp rid= rg= rl= match=absent copy= sdir=
-  local -a names lines wnames
+  local reason index p rel rt label rec out err want sum sev work darwin_temp rid= rg= rl= match=absent copy= sdir=
+  local -a names lines wnames invalid
+  local -A removed
   local -A ag_resolved verified
   integer json=0 failed=0 drift=0 guard_present=0 launchers_present=0 pi_runs=0 rc
   typeset -ga pi_lines
@@ -82,6 +83,11 @@ pi_doctor() {
   ag_pi_conf_get pi; pi_rec=$REPLY
   ag_pi_conf_get omp; omp_rec=$REPLY
   ag_pi_conf_get node; node_rec=$REPLY
+  if [[ ${AGENT_GUARD_GATE:-} == 1 ]]; then
+    for rt rec in pi "$pi_rec" omp "$omp_rec"; do
+      ag_pi_runtime_removed "$rt" "$rec" && removed[$rt]=$rec
+    done
+  fi
   ag_pi_js_node "$release" && jsnode=$REPLY
   if [[ -z $pi_rec && -z $omp_rec ]]; then
     pi_doctor_say "skip bindings: no Pi binding recorded in ${conf/#$home/~}"
@@ -92,8 +98,20 @@ pi_doctor() {
   else
     rc=$?
     state=stale
-    err=${(j:; :)${${(M)${(f)out}:#invalid: *}#invalid: }}
-    pi_doctor_say "FAIL bindings stale: ${err:-$(pi_doctor_reason "$out" $rc 0)}; re-record with agent-guard bind"
+    invalid=(${(M)${(f)out}:#invalid: *})
+    if (( rc == 3 && $#invalid )); then
+      for rt in ${(k)removed}; do
+        reason="invalid: $rt does not exist: ${removed[$rt]}"
+        index=${invalid[(Ie)$reason]}
+        (( index )) && invalid[$index]=()
+      done
+    fi
+    if (( rc == 3 && $#removed && ! $#invalid )) && [[ $out == *'invalid: '* ]]; then
+      pi_doctor_say "warn removed runtime binding retained for recovery"
+    else
+      err=${(j:; :)${invalid#invalid: }}
+      pi_doctor_say "FAIL bindings stale: ${err:-$(pi_doctor_reason "$out" $rc 0)}; re-record with agent-guard bind"
+    fi
   fi
 
   # Custom wrappers: each recorded hash, its execute bits and where its name resolves,
@@ -213,6 +231,10 @@ pi_doctor() {
       p="$entry_bin/$rt"
       if ! pi_doctor_launcher_ok "$entry_bin" "$rt"; then
         pi_doctor_say "skip $rt --version: could not verify ${p/#$home/~} and its profile and preamble"
+        continue
+      fi
+      if (( ${+removed[$rt]} )); then
+        pi_doctor_say "skip $rt --version: recorded executable removed; keeping its binding"
         continue
       fi
       out=$(cd "$work/project" && ag_bounded 20 /usr/bin/env "PI_PROJECT=$work/project" "$p" --version 2>"$work/$rt.err")
