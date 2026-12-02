@@ -54,8 +54,8 @@ in place of `node`. Suspension can trigger fail-closed timeouts and invalidate
 the comparison. The runner retains raw captures and refuses to emit compact
 fixtures if any checker times out. Different home depths change `measuredCommand`
 even when verdicts agree, so byte identity is a same-host reproducibility check.
-The run ends with a check that the extension and the bundled entry agree on every
-case.
+The comparison checks agreement between the Pi extension and the bundled Pi
+entry on 467 shell cases. Six file-tool cases are recorded separately.
 
 Raw `rows.jsonl` and `result.json` include local paths, reasons and timings;
 keep them outside Git. The runner's `cases.jsonl` and `facts.json` are the portable

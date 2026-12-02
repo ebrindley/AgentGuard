@@ -7,8 +7,8 @@ Report vulnerabilities through the
 It is the only private channel. No email address is published.
 
 Include the Agent Guard version (`agent-guard version`), the macOS version and
-chip, the harness (OpenCode, Pi or OMP) and its version, the launch route
-(`opencode` in a terminal or the app; `pi`, `omp` or a custom wrapper) and the
+chip, the harness (OpenCode, Pi, OMP or Grok) and its version, the launch route
+(`opencode` in a terminal or the app, `grok`, `pi`, `omp`, or a custom wrapper) and the
 steps that reproduce the problem. Do not include credentials or other secrets.
 
 If that link does not show a report form, private reporting is not switched on.
@@ -38,9 +38,8 @@ retain their existing policy.
 Agent Guard is a macOS Seatbelt write-containment boundary for terminal coding
 agents. Release 2026.11.19.2 guards OpenCode, Pi, Oh My Pi (OMP) and Grok. Each harness, and
 every process it starts, runs under `/usr/bin/sandbox-exec`. OpenCode, Pi and OMP
-check commands with the same checker, cc-safety-net, under one policy; Pi and OMP
-still run pi-sandbox-guard's profile and launcher until they move onto Agent
-Guard's engine (step 10d of the plan in [docs/DESIGN.md](docs/DESIGN.md#12-plan)).
+check shell commands with cc-safety-net. Pi and OMP use the project-based
+profile and launcher adopted from pi-sandbox-guard (design decision D17).
 Grok sessions run no command checker; Seatbelt is their only layer.
 Statements about Pi below apply to OMP too unless they name one runtime.
 
@@ -188,7 +187,7 @@ Agent Guard records its adoption differences from pi-sandbox-guard 7ad441f in
 is [peer CLI execution](#peer-cli-execution). Difference 11 is in the current
 checkout, after release 0.2.5, and so are differences 17 and 18: Pi and OMP check
 tool calls with cc-safety-net, under the policy of decision D13, instead of the
-analyzer, and ask for nothing; and the launcher no longer reads `.guard-node`,
+analyzer. The launcher no longer reads `.guard-node`,
 which recorded the analyzer's Node. The analyzer's files are removed, with its
 differences 8 and 15, and an update or uninstall clears them from an install that
 still has them.
@@ -232,8 +231,10 @@ extension backups in `~/.pi/agent/extension-backups/`, which Pi sessions could
 write.
 
 The extension's checker is advisory. It runs cc-safety-net on every shell command
-with the policy of [decision D13](docs/DESIGN.md#15-risks-and-open-decisions):
-each verdict is allow or block, never a confirmation. It blocks shell commands
+under [decisions D13 and D18](docs/DESIGN.md#15-risks-and-open-decisions).
+Outside temporary directories, the extension asks when it recognizes an `rm`
+command that deletes a repository directly inside the working folder or its `.git` directory. If the session cannot obtain user confirmation,
+it refuses the deletion. The checker blocks shell commands
 it recognizes as destructive (remote history rewrites, whole-tree discards,
 `git clean -f`, `core.hooksPath`, recursive deletes outside the working folder,
 `rm -rf` of a variable or glob target) at cc-safety-net's `standard` level, which
@@ -419,26 +420,21 @@ behind linked ancestors. These changes follow the 0.2.0 prerelease.
 
 ### Pi and OMP
 
-Until Pi moves onto Agent Guard's engine, Pi's launcher and profile are
-pi-sandbox-guard 7ad441f's with the recorded adoption differences; its checker is
-cc-safety-net (difference 17), so:
+Pi and OMP use the adopted project profile and cc-safety-net shell checker.
 
 - **The Guard List does not apply.** ALLOW entries do not add writes, and DENY
   and READ ONLY entries do not restrict a Pi or OMP session: a DENY entry
   protecting a folder from OpenCode does not stop a Pi session reading it.
-  Planned: step 10d.
-- **Nothing refuses tools when Pi or OMP starts outside the guard.** A direct
-  start of the real executable runs without Seatbelt. Pi then loads the guard's
-  extension from `~/.pi/agent/extensions/`, which warns `FILTER-ONLY` and runs
-  the checker, which has no session copy there and so blocks every tool call,
-  and `pi -ne` removes it. `AGENT_GUARD_BYPASS` has no effect. Planned: step 10d
-  refuses tools in such a session on a behavioral probe, as OpenCode's plugin
-  does.
+- **Direct runtime launches run without Seatbelt.** If the runtime loads
+  Guard's extension without its session policy, the extension refuses tool
+  calls. See [direct launches](docs/OPERATIONS.md#running-pi-or-omp-without-the-guard).
 - **Only shell commands are checked in-process.** The checker sees `bash`
   commands, not file tools such as `read`, `edit` and `write`, or other tools.
-  Seatbelt denies reads of `.env` files, `~/.ssh`, `~/.aws` (unless AWS profile
-  authentication is enabled) and the other
-  credential paths listed above, and applies to every write. A file tool can
+  Seatbelt denies reads of `.env` and `.env.*`, including example, sample and
+  template files. This project-wide rule covers reads. Writes follow the normal
+  project and protected-path rules. The profile denies reads of `~/.aws/config`
+  and `~/.aws/credentials` and writes throughout `~/.aws`. The AWS profile
+  opt-in applies only to OpenCode. A file tool can
   still read a secret kept in another name, such as `secrets.json` or a `.pem`
   file in the project.
 - **The checker does not check every Git spelling.** Agent Guard's Git rules and
@@ -577,10 +573,8 @@ For Pi and OMP:
 - start Pi or OMP without Seatbelt through a launcher installed by Agent Guard,
   including one reached through a recorded wrapper.
 
-A direct start of the real Pi or OMP executable runs without Seatbelt by design
-until step 10d; that is a known limitation, not a vulnerability.
-
-Report those through the advisory form.
+Report the boundary failures listed above through the advisory form.
+Direct starts of the real Pi and OMP executables run outside Guard's profile by design.
 
 Everything else is a bug and goes to a public issue (see
 [CONTRIBUTING.md](CONTRIBUTING.md)): a refusal by the plugin, cc-safety-net or
