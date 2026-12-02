@@ -41,6 +41,8 @@ function fixture(name, rid = defaultRid, version = "0.3.0") {
   copyFileSync(join(source, "engine/updates.zsh"), join(release, "updates.zsh"))
   copyFileSync(join(source, "engine/agent-guard"), join(release, "bin/agent-guard"))
   copyFileSync(join(source, "profiles/opencode/diagnostics.zsh"), join(release, "profiles/opencode/diagnostics.zsh"))
+  mkdirSync(join(release, "installer"), { recursive: true })
+  copyFileSync(join(source, "installer/lib.zsh"), join(release, "installer/lib.zsh"))
   put(join(release, "RELEASE"), rid)
   put(join(release, "VERSION"), version)
   // Isolated fixture account resolution, never account database or HOME changes.
@@ -60,7 +62,7 @@ function fixture(name, rid = defaultRid, version = "0.3.0") {
     { timestamp: Date.now() - 500, layer: "guard", stage: "safety-net", code: "safety-net-failed", tool: "bash", ruleId: "unattributed", errno: "ENAMETOOLONG", remediation: "none", release: rid }
   ] })
   const files = Object.fromEntries(Object.entries(tree(release)).map(([p, hash]) => [p, hash]))
-  json(stamp, { version, tag: `v${version}`, commit: marker, release: rid, installed_at: 123, files, links: { [join(engine, "current")]: `releases/${rid}`, [join(engine, "bin")]: "current/bin" } })
+  json(stamp, { version, harnesses: ["opencode", "grok"], tag: `v${version}`, commit: marker, release: rid, installed_at: 123, files, links: { [join(engine, "current")]: `releases/${rid}`, [join(engine, "bin")]: "current/bin" } })
   return { home, engine, release, stamp, record, config, events, command: join(release, "bin/agent-guard") }
 }
 function collect(f, name, args = ["diagnose", "--json"]) {
@@ -123,10 +125,21 @@ test("hash, missing-file and link drift are aggregate failures", () => {
 test("malformed and private stamp is sanitized, never treated as consistent", () => {
   const f = fixture("stamp-error")
   json(f.stamp, { release: marker, files: { [marker]: marker }, links: {} })
+  put(join(f.home, "Agent Guard/last-launch-opencode.log"), "agent-guard-stage:configuration\n")
   const { status, report } = collect(f, "stamp-error")
   assert.equal(status, 1)
   assert.equal(report.installation.stamp, "error")
   assert.equal(report.installation.installedRelease, "unknown")
+  assert.equal(report.components.launcherFailures.stage, "configuration")
+})
+test("an inventory is required after the OpenCode-only 0.1.x releases", () => {
+  for (const version of ["0.1.2", "0.3.0"]) {
+    const f = fixture("inventory-" + version, version + "-20261012T120000Z", version)
+    const stamp = JSON.parse(readFileSync(f.stamp))
+    delete stamp.harnesses
+    json(f.stamp, stamp)
+    assert.equal(collect(f, "inventory").status, version === "0.1.2" ? 0 : 1)
+  }
 })
 test("untrusted stamped paths are excluded without inspecting personal folders", () => {
   const f = fixture("excluded")
@@ -241,9 +254,13 @@ test("text report labels the rulebook and points to doctor", () => {
 test("text report shows the sanitized cached launcher stage", () => {
   const f = fixture("launcher-stage")
   put(join(f.home, "Agent Guard/last-launch-opencode.log"), `failed: ${marker}\nagent-guard-stage:host-launch\n`)
+  put(join(f.home, "Agent Guard/last-launch-grok.log"), `failed: ${marker}\nagent-guard-stage:configuration\n`)
+  const { report } = collect(f, "launcher-stages")
+  assert.equal(report.components.launcherFailures.stage, "host-launch")
+  assert.equal(report.components.launcherFailuresByHarness.grok.stage, "configuration")
   const { status, stdout } = collect(f, "launcher-stage", ["diagnose"])
   assert.equal(status, 0)
-  assert.match(stdout, /^Launcher failure stage: host-launch \(cached\)$/m)
+  assert.match(stdout, /^opencode launcher failure stage: host-launch \(cached\)$/m)
 })
 console.log(`diagnostics fixtures: ${run}`)
 process.exitCode = failures ? 1 : 0
