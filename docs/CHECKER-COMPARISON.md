@@ -6,8 +6,8 @@ section 12). Decision D13 (DESIGN.md section 15) settles the verdicts the first
 version of this record left open: no confirmations, routine Git work allowed,
 whole-tree discards and remote-history rewrites denied. The generated fixtures
 compare the analyzer as it was before the switch (the baseline) with the
-extension that ships, which runs cc-safety-net 2.7.12 on the session copy of the
-D13 policy. The first version of this record measured cc-safety-net's `strict`
+Pi extension running cc-safety-net 2.7.12 on the session copy of the D13
+policy. The first version of this record measured cc-safety-net's `strict`
 level; on 2026-11-02 the level became `standard`, with the dynamic-target delete
 rule kept on, and the fixtures and counts below were regenerated. They were
 regenerated again on 2026-11-13 for cc-safety-net 2.7.12, which changed four
