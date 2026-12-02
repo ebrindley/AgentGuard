@@ -324,13 +324,28 @@ put(join(engine, 'state/grok-executable'), `${join(grok, 'bin/grok')}\n`);
 ok('the kept copy of a replaced executable runs');
 // Peer commands in a guarded session find the recorded executable (the link in
 // ~/.local/bin is the guard's) and run it with the same arguments.
-const peer = probe(`AG_PROBE= ${q(join(release, 'peers/grok'))} -p peer`);
+const peer = probe('AG_PROBE= grok -p peer');
 assert.equal(peer.status, 0, peer.stderr);
 assert.match(peer.stdout, /^argv:--sandbox\|off\|-p\|peer$/m);
 assert.match(peer.stdout, /updater=1/);
 for (const args of ['--sandbox strict', 'update', '--leader', '--sandbox off workspace start', '-m x logout'])
   assert.equal(probe(`AG_PROBE= ${q(join(release, 'peers/grok'))} ${args}`).status, 2, args);
 ok('the peer command finds the recorded executable and refuses what the launcher refuses');
+for (const [name, prefix] of [
+  ['claude', ['--settings', '{"sandbox":{"enabled":false}}']],
+  ['codex', ['--no-daemon', '--sandbox', 'danger-full-access']],
+  ['cursor-agent', ['--sandbox', 'disabled']],
+  ['opencode', ['run', '--standalone']],
+]) {
+  const version = name === 'opencode' ? 'if [[ $1 == --version ]]; then print 2.2.5; exit; fi\n' : '';
+  put(join(home, '.local/bin', name), '#!/bin/zsh -f\n' + version + 'print -rl -- "$@"\n', 0o755);
+  const args = name === 'opencode' ? 'run ' : '';
+  const result = probe(`command -v ${name}; ${name} ${args}'fixture with spaces'`);
+  assert.equal(result.status, 0, result.stderr);
+  const [wrapper, ...received] = result.stdout.trim().split('\n');
+  assert.equal(realpathSync(wrapper), realpathSync(join(release, 'peers', name)));
+  assert.deepEqual(received, [...prefix, 'fixture with spaces']);
+}
 
 // The launcher's own check and its refusals.
 const check = exec('/bin/zsh', [join(release, 'launch'), '--harness', 'grok', 'check']);

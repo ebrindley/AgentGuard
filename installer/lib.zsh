@@ -700,6 +700,18 @@ ag_stamp_harnesses() {
   return 0
 }
 
+# The stamp is authoritative for health checks and removal. Only 0.1.x omitted its inventory.
+ag_read_harness_inventory() {
+  /usr/bin/jq -ser '
+    if length != 1 then error("invalid stamp") else .[0] end
+    | if type != "object" then error("invalid stamp")
+      elif has("harnesses") then .harnesses
+      elif (.version | strings | test("^0\\.1\\.[0-9]+$")) then ["opencode"]
+      else error("missing inventory") end
+    | select(type == "array" and length > 0 and all(.[]; . == "opencode" or . == "pi" or . == "grok"))
+    | .[]' "$1" 2>/dev/null
+}
+
 # The harnesses agent-guard doctor checks for release RID, in reply: the open
 # transaction's while it installs RID (its gate runs before the stamp names
 # them), else the stamp's.
@@ -709,7 +721,9 @@ ag_doctor_harnesses() {
     reply=(${(f)out})
     return 0
   fi
-  ag_stamp_harnesses
+  reply=()
+  out=$(ag_read_harness_inventory "$stamp") && [[ -n $out ]] || return 1
+  reply=(${(f)out})
 }
 
 # The startup files that get a PATH block: .zprofile and .zshrc, and .bash_profile if present.

@@ -33,7 +33,7 @@ grok_check() {
   fi
   $sandbox -D GUI=0 /usr/bin/touch "$home/.grok/sandbox.toml" 2>/dev/null && { print "FAIL Grok settings write allowed"; ok=0 } || print "ok   Grok settings write denied"
   (( found )) || return 0
-  if grok_args --version; then print "ok   Grok runs locally: launch arguments set sandbox off and updater off, and no shared leader is configured"; else print "FAIL $REPLY"; ok=0; fi
+  if grok_args --version; then print "ok   Grok launch configuration disables the sandbox and updater and requests no shared leader"; else print "FAIL $REPLY"; ok=0; fi
 }
 
 # Called outside Seatbelt with the final Grok arguments. The version probe and
