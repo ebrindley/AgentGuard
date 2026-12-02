@@ -186,6 +186,18 @@ readiness. Step 7e remains open for those environments and unresolved mappings.
 Owner-provided aggregate ask/block counts may inform cost, but agents must not
 read raw command logs; zero hits would not prove a protection redundant.
 
+### Native shell-tool delivery on cc-safety-net 2.9.0
+
+Pi 1.7.0 on Node 24.23.0 and OMP 19.4.1 loaded Guard's extension on macOS
+27.2.1 arm64. A scripted loopback model called each host's built-in shell tool.
+Both wrote a marker in the project and returned Guard's `hooks-path` refusal for
+a Git configuration change. Guard's repository-deletion check (D18) refused
+a qualifying deletion in print mode. In RPC mode both hosts delivered Guard's
+confirmation request and blocked the deletion after a negative response.
+
+These observations cover tool delivery and the RPC confirmation interface.
+Agent Guard's Seatbelt profile and the terminal UI were outside this check.
+
 ## Enforcement totals
 
 The switch adds one health probe at load to Pi and OMP and no checker path: the
