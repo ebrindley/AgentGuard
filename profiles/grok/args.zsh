@@ -101,3 +101,10 @@ grok_args() {
   export GROK_SANDBOX=off GROK_DISABLE_AUTOUPDATER=1
   reply=(--sandbox off "${out[@]}")
 }
+
+# Peer and nested launches inherit confinement and cannot prepare protected
+# checker state. Keep diagnostics on stderr for stdio clients.
+grok_checker_warning() {
+  local message="WARNING: $1. Treat shell commands and repository deletions as potentially unchecked."
+  if [[ ${2:-} == launch ]]; then note "$message"; else print -ru2 -- "agent-guard: $message"; fi
+}

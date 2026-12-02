@@ -121,6 +121,7 @@ agent_guard_peer() {
     grok)
       source "$root/profiles/grok/args.zsh"
       grok_args "${args[@]}" || { print -ru2 -- "agent-guard: $REPLY"; return 2; }
+      grok_checker_warning "A Grok peer runs without Agent Guard's shell checker"
       exec "$target" "${reply[@]}" ;;
     opencode)
       local version managed=0

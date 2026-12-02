@@ -107,8 +107,10 @@ central limitation of this design, and classes 1 and 2 above are where it bites.
 | 4 | The profile, for the assets it names; the exceptions in SECURITY.md are accepted. |
 | 5, 6 | The Seatbelt profile. Enforced. |
 
-Grok sessions run no command checker, so for them classes 1-inside-the-grant and 2
-have no coverage beyond operator review.
+Grok has no assured checker coverage for classes 1-inside-the-grant and 2.
+The Grok 1.0.97 local agent stdio launcher requests one process-local shell hook.
+Grok can suppress it. A startup warning leaves review of shell commands with the
+operator. Other Grok sessions have no Agent Guard command checker.
 
 Two consequences follow, and they pull in opposite directions.
 
