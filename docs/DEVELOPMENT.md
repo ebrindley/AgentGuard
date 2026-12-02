@@ -247,7 +247,15 @@ OpenCode Guard's engine folder, and step 7 the rules for OpenCode's package
 stores, `bin` folder and model catalog. The original source commit is
 `9242c1ad45c895efd63e903e1b27d7bab53620ad`; the bundled cc-safety-net is currently 2.9.0.
 
-`node test/grok.mjs` tests the Grok harness with a stand-in grok under the real
+`node test/grok-checker.mjs` sends shell events directly to the Grok hook using a
+session policy fixture. The native Grok 1.0.97 Agent Client Protocol observation
+used a disposable home, the process-local plugin and a scripted model. It
+covered the allowed `pwd` call and the shell hook denying a `core.hooksPath`
+write. The native process ran outside Agent Guard's generated Seatbelt
+profile. Filesystem containment requires the separate macOS launcher fixture.
+
+`node test/grok.mjs` runs the direct hook fixture, checks the generated plugin
+arguments and hook command with a stand-in Grok 1.0.97, and tests the Grok harness with a stand-in grok under the real
 launcher and Seatbelt in a disposable home: plain, scripted and nested launches,
 the refused arguments and resumes, the writable and write-protected `~/.grok`
 paths, the credential set and the peer command. `zsh test/grok-install.sh` installs

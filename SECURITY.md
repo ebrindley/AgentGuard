@@ -40,7 +40,10 @@ agents. Release 2026.11.19.2 guards OpenCode, Pi, Oh My Pi (OMP) and Grok. Each 
 every process it starts, runs under `/usr/bin/sandbox-exec`. OpenCode, Pi and OMP
 check shell commands with cc-safety-net. Pi and OMP use the project-based
 profile and launcher adopted from pi-sandbox-guard (design decision D17).
-Grok sessions run no command checker; Seatbelt is their only layer.
+In that release, Grok sessions run no command checker. The current launcher
+requests a process-local shell hook for Grok 1.0.97 local agent stdio and warns
+that the host has not confirmed loading. Other Grok sessions have no Agent Guard
+shell hook.
 Statements about Pi below apply to OMP too unless they name one runtime.
 
 The trust assumptions behind the boundaries described here, the damage classes

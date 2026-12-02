@@ -718,8 +718,25 @@ When the installer finds Grok, `grok` in a new terminal window, `~/.local/bin/gr
 and Agent Guard's `bin/grok` start Grok inside the guard with `--sandbox off`:
 Grok's own sandbox profiles block the keychain, so `gh` and `git` over https fail
 under them, and Agent Guard's profile takes their place. The Guard List applies as
-for OpenCode, and so does nothing else of OpenCode's: there is no plugin, and no
-command checker runs, so Seatbelt is the only layer.
+for OpenCode. Interactive and single-prompt Grok sessions run without Agent
+Guard's command checker. The terminal prints a warning on startup.
+
+For a local `grok agent stdio` session on Grok 1.0.97, Agent Guard adds a
+process-local plugin with `--plugin-dir`. It uses a Homebrew Node installation
+and the same protected session policy as the other checkers. When Grok calls
+the hook, it checks shell commands, refuses incomplete input, and refuses a
+repository deletion that would need human confirmation. In a disposable
+1.0.97 session, an Agent Client Protocol client received a result for `pwd` and
+the hook refused a `git config core.hooksPath` write. That run used the
+process-local plugin and cc-safety-net 2.9.0. Grok does not confirm hook loading to
+the launcher. Treat shell commands and repository
+deletions in every such session as potentially unchecked. Agent Client Protocol
+clients can route stderr to their own log. Check
+`~/Agent Guard/last-launch-grok.log` for the latest standalone launch's checker
+warning. Nested and peer launches write their warning to stderr.
+
+The plugin and its policy copy stay in protected session state for the rest
+of the current boot. Supported launches prune copies from earlier boots at most once a day.
 
 Grok can write the folders the Guard List allows, `~/.grok` apart from the files
 below, and its caches. It authors skills, agents, workflows, rules, `AGENTS.md`,

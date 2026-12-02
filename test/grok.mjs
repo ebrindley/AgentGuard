@@ -3,12 +3,14 @@
 // reports its arguments or runs a command inside the sandbox it was started in.
 // Needs macOS, Node and an unguarded caller; the run folder is under test/.
 import assert from 'node:assert/strict';
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { layout, stage } from './engines/zsh.mjs';
+import { layoutWithChecker, stage } from './engines/zsh.mjs';
 import { quote as q } from './fixture-home.mjs';
+
+await import('./grok-checker.mjs');
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const run = mkdtempSync(join(root, 'test/.run-grok-'));
@@ -19,12 +21,21 @@ const mk = (...p) => p.forEach((d) => mkdirSync(d, { recursive: true }));
 const put = (file, text = '', mode) => { mk(dirname(file)); writeFileSync(file, text, mode ? { mode } : undefined); };
 mk(home, tree, project, join(home, 'Agent Guard'), join(engine, 'state'));
 stage(root, tree, home);
-const release = layout(tree, engine);
+// CI can supply Node outside Homebrew. Only the staged copy uses the test runtime.
+const fixtureNode = join(run, 'stable Node link');
+symlinkSync(process.execPath, fixtureNode);
+const hooksSource = join(tree, 'profiles/grok/hooks.zsh');
+const hooksText = readFileSync(hooksSource, 'utf8');
+const nodeSearch = 'for node in /opt/homebrew/opt/node@24/bin/node';
+assert.equal(hooksText.split(nodeSearch).length, 2);
+writeFileSync(hooksSource, hooksText.replace(nodeSearch, `for node in ${q(fixtureNode)} /opt/homebrew/opt/node@24/bin/node`));
+const release = layoutWithChecker(tree, engine);
 symlinkSync('current/bin', join(engine, 'bin'));
 writeFileSync(join(home, 'Agent Guard/Guard List.txt'), `ALLOW\n${project}\nREAD ONLY\nDENY\n`);
 
 // The stand-in: with AG_PROBE it runs that command in the sandbox, else it reports.
 const standIn = '#!/bin/zsh -f\n[[ -n ${AG_PROBE:-} ]] && exec /bin/zsh -f -c "$AG_PROBE"\n' +
+  'if [[ $# == 1 && $1 == --version && -n ${AG_FIXTURE_VERSION:-} ]]; then print -r -- "$AG_FIXTURE_VERSION"; exit 0; fi\n' +
   'print -r -- "argv:${(j:|:)@}"\n' +
   'print -r -- "env:sandbox=${GROK_SANDBOX-unset} updater=${GROK_DISABLE_AUTOUPDATER-unset} ssh=${SSH_AUTH_SOCK-unset} npmrc=${NPM_CONFIG_USERCONFIG-unset} outer=${AGENT_GUARD_OUTER_SANDBOX-unset}"\n';
 // ~/.grok/bin/grok -> ../downloads/grok-1.0.0, as Grok installs itself.
@@ -56,10 +67,17 @@ const exec = (file, args, extra = {}, cwd = project) =>
 const launch = (args, extra, cwd) => exec(shim, args, extra, cwd);
 const probe = (command, extra = {}) => launch([], { AG_PROBE: command, ...extra });
 const ok = (message) => console.log(`ok   ${message}`);
+const checkerWarning = (result, expected) => {
+  const warning = result.stderr.split('\n').find(line => line.startsWith('agent-guard: WARNING: '));
+  assert.match(warning ?? '', expected);
+  const log = readFileSync(join(home, 'Agent Guard/last-launch-grok.log'), 'utf8');
+  assert.ok(log.split('\n').includes(warning.slice('agent-guard: '.length)), warning);
+};
 
 // Plain and scripted launches reach the guard and run Grok with the guard's arguments.
 const plain = launch(['-p', 'hello world']);
 assert.equal(plain.status, 0, `${plain.stderr} ${plain.signal} ${plain.error}`);
+checkerWarning(plain, /WARNING: This Grok mode runs without Agent Guard's shell checker/);
 assert.match(plain.stdout, /^argv:--sandbox\|off\|-p\|hello world$/m);
 assert.match(plain.stdout, /env:sandbox=off updater=1 ssh=unset npmrc=\/dev\/null outer=unset$/m);
 ok('plain launch runs grok --sandbox off with the updater off and credentials variables removed');
@@ -68,8 +86,41 @@ assert.equal(viaLink.status, 0, viaLink.stderr);
 assert.match(viaLink.stdout, /^argv:--sandbox\|off\|--version$/m);
 ok('the link in ~/.local/bin reaches the same launcher');
 const agent = launch(['agent', 'stdio']);
+checkerWarning(agent, /WARNING: Agent Guard cannot request its shell checker for this Grok version/);
 assert.match(agent.stdout, /^argv:--sandbox\|off\|agent\|--no-leader\|stdio$/m);
 ok('grok agent runs locally');
+{
+  const options = ['--model', 'fixture model', '--debug', 'stdio'];
+  const supported = launch(['agent', ...options], { AG_FIXTURE_VERSION: 'grok 1.0.97 (fixture)' });
+  assert.equal(supported.status, 0, supported.stderr);
+  checkerWarning(supported, /Grok has not confirmed that it loaded/);
+  const argv = supported.stdout.match(/^argv:(.*)$/m)[1].split('|');
+  const plugin = argv[4], session = dirname(plugin);
+  assert.deepEqual(argv, ['--sandbox', 'off', 'agent', '--plugin-dir', plugin, '--no-leader', ...options]);
+  assert.equal(basename(plugin), 'plugin');
+  assert.equal(dirname(session), join(realpathSync(engine), 'state/grok'));
+  assert.ok(basename(session).startsWith(basename(release) + '.'));
+  const manifest = JSON.parse(readFileSync(join(plugin, '.claude-plugin/plugin.json')));
+  assert.equal(manifest.name, 'agent-guard-shell');
+  const { hooks } = JSON.parse(readFileSync(join(plugin, 'hooks/hooks.json')));
+  assert.deepEqual(Object.keys(hooks), ['PreToolUse']);
+  assert.equal(hooks.PreToolUse.length, 1);
+  const [rule] = hooks.PreToolUse;
+  assert.match('run_terminal_command', new RegExp(rule.matcher));
+  assert.equal(rule.hooks.length, 1);
+  const [hook] = rule.hooks;
+  assert.equal(hook.type, 'command');
+  assert.equal(hook.failClosed, true);
+  for (const word of [fixtureNode, join(realpathSync(release), 'checker/grok.mjs'), session, 'standard'])
+    assert.ok(hook.command.includes(q(word)), word);
+  const decision = spawnSync('/bin/sh', ['-c', hook.command], {
+    cwd: project, env: { ...env, NODE_ENV: 'test' }, encoding: 'utf8',
+    input: JSON.stringify({ toolName: 'run_terminal_command', toolInput: { command: 'git config core.hooksPath test' }, cwd: project }),
+  });
+  assert.equal(decision.status, 2, decision.stderr);
+  assert.match(JSON.parse(decision.stdout).reason, /custom\.agent-guard-git\/hooks-path/);
+  ok('local Grok stdio receives the session plugin and its command loads the release policy');
+}
 const dup = launch(['--sandbox', 'off', '-p', 'x', '--', '--sandbox', 'strict']);
 assert.match(dup.stdout, /^argv:--sandbox\|off\|-p\|x\|--\|--sandbox\|strict$/m);
 ok('an explicit --sandbox off is kept once, and arguments after -- are untouched');
