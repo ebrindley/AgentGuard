@@ -1,4 +1,4 @@
-// @project in the Guard List (docs/DESIGN.md section 4), for OpenCode. Runs on a
+// @project in the Guard List (docs/DESIGN.md section 4), for OpenCode and Grok. Runs on a
 // disposable home. The launches that apply a Seatbelt profile run the real
 // sandbox-exec, so this runs outside the coding agent sandbox.
 import assert from 'node:assert/strict';
@@ -365,8 +365,12 @@ exit 0
   git(P('Projects/hooked'), 'config', 'core.hooksPath', P('Projects/hooked/custom-hooks'));
   const hooks = `(deny file-write* (subpath (h "/${P('Projects/hooked/custom-hooks').slice(home.length + 1)}")))`;
   assert.ok(profile([P('Projects/hooked')], { text: ALLOW('@project'), cwd: P('Projects/plain') }).stdout.includes(hooks), 'project hooks folder denied');
-  assert.ok(!profile([P('Projects/hooked')], { text: ALLOW(P('Projects/hooked')), cwd: P('Projects/plain') }).stdout.includes(hooks), 'unchanged without @project');
-  console.log('ok   with @project the project\'s active hooks folder is denied; without it the launch folder\'s is used');
+  const fixed = { text: ALLOW(P('Projects/sibling')), cwd: P('Projects/plain') };
+  for (const args of [[P('Projects/hooked')], ['run', '--dir', '../hooked', 'task']]) {
+    assert.ok(profile(args, fixed).stdout.includes(hooks), 'project hooks folder denied with a literal grant');
+    assert.deepEqual(rules().allow, [P('Projects/sibling')]);
+  }
+  console.log('ok   the positional project and run --dir select the active hooks without changing literal grants');
 
   // @project in the app (docs/DESIGN.md section 4): the remembered app projects plus the folders
   // dropped on the app. A fake OpenCode.app reports what a launch lets it write, then exits.
@@ -722,12 +726,29 @@ echo stopped
   assert.deepEqual([one.context.allow, two.context.allow], [[app], [other]]);
   console.log('ok   concurrent launches in different projects each write only their own project');
 
-  // Other harnesses have no start folder yet: the entry is skipped.
-  const grok = spawnSync('/bin/zsh', [...launcher(engine).slice(1), '--harness', 'grok', 'profile'], {
-    cwd: P('Projects/app'), encoding: 'utf8', env: { PATH: `${bin}:/usr/bin:/bin:/usr/sbin:/sbin`, HOME: home, TMPDIR: temp, PWD: P('Projects/app') } });
-  assert.equal(grok.status, 0, grok.stderr);
-  assert.match(readFileSync(join(home, 'Agent Guard/last-launch-grok.log'), 'utf8'), /skipped, @project is not defined for Grok/);
-  console.log('ok   a harness without a start folder skips @project');
+  const grokProfile = (cwd, args) => spawnSync('/bin/zsh',
+    [...launcher(engine).slice(1), '--harness', 'grok', 'profile', ...args], {
+      cwd, encoding: 'utf8', env: { PATH: `${bin}:/usr/bin:/bin:/usr/sbin:/sbin`, HOME: home, TMPDIR: temp, PWD: cwd },
+    });
+  for (const [cwd, args, selected] of [
+    [P('Projects/app/src'), [], app],
+    [P('Projects'), ['--cwd', 'alias'], other],
+    [P('Projects'), ['--cwd=with space', '--', '--cwd', home], P('Projects/with space')],
+    [plainDir, ['-p', other], plainDir],
+  ]) {
+    const result = grokProfile(cwd, args);
+    assert.equal(result.status, 0, result.stderr);
+    assert.ok(result.stdout.includes(`(allow file-write* (subpath ${JSON.stringify(selected)}))`), args.join(' '));
+  }
+  for (const args of [['--cwd', home], ['--', '--help'], ['-p', '--help']]) {
+    assert.match(grokProfile(home, args).stderr, /@project is too broad/);
+  }
+  for (const args of [['--version'], ['-v'], ['--help']]) {
+    const result = grokProfile(home, args);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(readFileSync(join(home, 'Agent Guard/last-launch-grok.log'), 'utf8'), /command starts no session/);
+  }
+  console.log('ok   Grok resolves --cwd and checkout roots, honors --, and skips help and version');
   passed = true;
 } finally {
   rmSync(scratch, { recursive: true, force: true });
