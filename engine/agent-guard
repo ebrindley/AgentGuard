@@ -61,7 +61,11 @@ doctor() {
   integer bad=0 json=0
   [[ ${1:-} == --json ]] && json=1
   load_installer
-  ag_doctor_harnesses "${release:t}"
+  if ! ag_doctor_harnesses "${release:t}"; then
+    l="FAIL cannot identify installed harnesses in the installation stamp"
+    if (( json )); then tagged+=("installation"$'\t'"$l"); else print -r -- "$l"; fi
+    bad=1
+  fi
   for h in $reply; do
     if (( ! ${ag_harness_modules[(Ie)$h]} )); then
       l="FAIL release ${release:t} has no checks for harness $h"
@@ -329,6 +333,7 @@ fi
 case $1 in
   (doctor) doctor ${2:-} ;;
   (diagnose)
+    source "$release/installer/lib.zsh" || die 'installation inventory reader unavailable; reinstall Agent Guard'
     source "$release/profiles/opencode/diagnostics.zsh" || die 'diagnostics unavailable; reinstall Agent Guard'
     ag_diagnose ${2:-}
     exit $? ;;

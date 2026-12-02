@@ -680,7 +680,7 @@ doctor_fails 'without Pi in the stamp, no Pi checks'
 [[ $out != *'~/.local/bin/pi'* ]] && pass 'no Pi lines' || fail 'no Pi lines'
 json_is '--json without Pi: OpenCode checks only' '(has("runtime_binding") | not) and .ok == true and all(.checks[]; .harness == "opencode")'
 /bin/rm "$stamp"
-doctor_fails 'without a stamp, no Pi checks'
+doctor_fails 'without a stamp, report unknown harness inventory' 'cannot identify installed harnesses in the installation stamp'
 [[ $out != *'~/.local/bin/pi'* ]] && pass 'no Pi lines' || fail 'no Pi lines'
 write_stamp opencode pi
 runs 'doctor takes only --json' 2 'usage: agent-guard' doctor --bogus
