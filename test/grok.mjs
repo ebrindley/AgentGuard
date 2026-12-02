@@ -205,9 +205,9 @@ ok('credential files and .env files are unreadable and unwritable, template name
     assert.equal(probe(command).status, 0, command);
   mk(active);
   git('-C', repo, 'config', 'core.hooksPath', active);
-  for (const cwd of [repo, worktree]) {
-    assert.notEqual(launch([], { AG_PROBE: `: > ${q(join(active, 'pre-commit'))}` }, cwd).status, 0, `core.hooksPath from ${cwd}`);
-    assert.equal(launch([], { AG_PROBE: `: > ${q(join(project, 'beside'))}` }, cwd).status, 0, `beside core.hooksPath from ${cwd}`);
+  for (const [cwd, args] of [[repo, []], [worktree, []], [project, ['--cwd', 'repo']], [project, ['--cwd=wt']]]) {
+    assert.notEqual(launch(args, { AG_PROBE: `: > ${q(join(active, 'pre-commit'))}` }, cwd).status, 0, `core.hooksPath from ${cwd}`);
+    assert.equal(launch(args, { AG_PROBE: `: > ${q(join(project, 'beside'))}` }, cwd).status, 0, `beside core.hooksPath from ${cwd}`);
   }
   git('-C', repo, 'config', 'core.hooksPath', project);
   const refused = launch(['-p', 'x'], {}, repo);
