@@ -99,7 +99,7 @@ project_doctor() {
   rc=$?
   /bin/mv "$run/list-before-doctor" "$list"
   (( rc == 0 )) && pass 'doctor passes from home with @project enabled' || { fail "doctor (exit $rc)"; show }
-  for l in "ok   ~/.local/bin/grok links to Agent Guard's launcher" 'ok   grok in a new terminal window resolves to' 'ok   grok in zsh -c resolves to' 'ok   Grok executable' 'ok   Grok settings write denied' 'ok   Grok runs locally'; do
+  for l in "ok   ~/.local/bin/grok links to Agent Guard's launcher" 'ok   grok in a new terminal window resolves to' 'ok   grok in zsh -c resolves to' 'ok   Grok executable' 'ok   Grok settings write denied' 'ok   Grok launch configuration disables the sandbox and updater and requests no shared leader'; do
     /usr/bin/grep -qF -- "$l" "$run/out" && pass "doctor: $l" || { fail "doctor lacks: $l"; show }
   done
 }

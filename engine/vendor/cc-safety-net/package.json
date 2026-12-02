@@ -1,6 +1,6 @@
 {
   "name": "cc-safety-net",
-  "version": "2.7.12",
+  "version": "2.9.0",
   "description": "A coding agent CLI hook - block destructive commands and secret file access",
   "keywords": [
     "amp",
@@ -143,5 +143,5 @@
       "./dist/pi/index.js"
     ]
   },
-  "gitHead": "e3df63b8ee54bfe01b5063d7f07aeb60d358cf48"
+  "gitHead": "cda6c3d204a495723bd836938cc5e2b6c57b2457"
 }

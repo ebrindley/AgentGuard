@@ -611,8 +611,8 @@ policy and exceptions are in [SECURITY.md](../SECURITY.md#pi-and-omp).
 
 Pi and OMP check shell commands with cc-safety-net, under the same policy as
 OpenCode (DESIGN.md decision D13). Each verdict is allow or refuse, with one
-confirmation: a command that would delete a whole Git repository below the
-folder it runs in, or that repository's `.git`, asks you first (DESIGN.md
+confirmation: an `rm` command recognized as deleting a whole Git repository directly
+inside the working folder, or that repository's `.git`, asks you first (DESIGN.md
 decision D18). OpenCode 2 shows its permission prompt and Pi its confirm dialog.
 The command is refused, with a message that you can run it outside the guard,
 where no one can be asked: OpenCode 1, a session with no user interface, and an
@@ -648,8 +648,9 @@ when the Git rules did not load, or rerun the installer when cc-safety-net fails
 to load. When the installed release is already the latest, `agent-guard update`
 only runs `doctor` and repairs nothing; see
 [Release channels](OPERATIONS.md#release-channels). Seatbelt supplies the
-enforcement boundary. A direct launch of the real Pi/OMP executable is unguarded
-and refuses every tool call, because it has no session copy; see
+enforcement boundary. A direct launch of the real Pi/OMP executable runs
+outside the guard. If the runtime loads the extension, its missing session copy
+causes the extension to refuse tool calls. See
 [unguarded execution and maintenance](OPERATIONS.md#running-pi-or-omp-without-the-guard).
 
 Set up Pi credentials outside the guard before the first guarded session: Pi
