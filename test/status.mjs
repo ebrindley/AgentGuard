@@ -97,6 +97,14 @@ try {
     });
   });
 
+  await check('a stamp tag that is not a release tag is null in status and in the update check', async () => {
+    stamp('checkout', { version: 'checkout' });
+    assert.equal((await json(['status', '--json'])).tag, null);
+    assert.deepEqual(await json(['update', '--check', '--json']), { ok: true, status: 'current', installed: null, latest: null });
+    assert.match((await run(['status'])).stdout, /^Agent Guard checkout \(no release tag\), release/m);
+    stamp('v2026.11.01');
+  });
+
   await check('status falls back to the release files when the stamp is missing', async () => {
     const s = await json(['status', '--json']);
     rmStamp();
@@ -105,32 +113,46 @@ try {
     stamp('v2026.11.01'); assert.deepEqual(await json(['status', '--json']), s);
   });
 
-  await check('status --json finds the CLI and its version, and the app', async () => {
-    executable(join(home, '.opencode/bin/opencode'), 'print -r -- "opencode 2.4.0"\n');
-    let s = await json(['status', '--json']);
-    assert.deepEqual(s.opencode, { cli: join(home, '.opencode/bin/opencode'), cliVersion: '2.4.0', app: null, appVersion: null, appRunning: false });
+  await check('status derives the CLI version from files and never runs the CLI', async () => {
+    const cli = join(home, '.opencode/bin/opencode');
+    const ran = join(temp, 'cli-ran');
+    const planted = `print -r -- ran > ${quote(ran)}; print -r -- "opencode 9.9.9"\n`;
+    const cliVersion = async () => { const s = await json(['status', '--json']); assert.equal(s.opencode.cli, cli); return s.opencode.cliVersion; };
+    // The opencode.ai installer's binary has no package.json: no version.
+    executable(cli, planted);
+    assert.equal(await cliVersion(), null);
+    // An npm install: the package.json above the resolved executable.
+    const pkg = join(home, 'npm/lib/node_modules/opencode-ai');
+    executable(join(pkg, 'bin/opencode'), planted);
+    write(join(pkg, 'package.json'), JSON.stringify({ name: 'opencode-ai', version: '2.5.1' }));
+    rmFile(cli); symlinkSync(join(pkg, 'bin/opencode'), cli);
+    assert.equal(await cliVersion(), '2.5.1');
+    write(join(pkg, 'package.json'), JSON.stringify({ name: 'something-else', version: '2.5.1' }));
+    assert.equal(await cliVersion(), null);
+    write(join(pkg, 'package.json'), '{"name": "opencode-ai", "version": "2.5.1"} stray');
+    assert.equal(await cliVersion(), null);
+    // A Homebrew Cellar path: the version folder, without the revision suffix.
+    const cellar = join(home, 'brew/Cellar/opencode/2.6.0_1/bin/opencode');
+    executable(cellar, planted);
+    rmFile(cli); symlinkSync(cellar, cli);
+    assert.equal(await cliVersion(), '2.6.0');
+    const odd = join(home, 'brew/Cellar/opencode/head/bin/opencode');
+    executable(odd, planted);
+    rmFile(cli); symlinkSync(odd, cli);
+    assert.equal(await cliVersion(), null);
+    assert.equal(spawnSync('/bin/test', ['-e', ran]).status, 1, 'status ran the CLI');
+    // The app and its bundled CLI.
     const app = join(home, 'Applications/OpenCode.app');
     mkdirs(app, 'Contents/MacOS');
     plist(join(app, 'Contents/Info.plist'), { CFBundleShortVersionString: '1.18.2', CFBundleExecutable: 'OpenCode-Fixture-Never-Running' });
-    s = await json(['status', '--json']);
-    assert.deepEqual(s.opencode, { cli: join(home, '.opencode/bin/opencode'), cliVersion: '2.4.0', app, appVersion: '1.18.2', appRunning: false });
+    let s = await json(['status', '--json']);
+    assert.deepEqual(s.opencode, { cli, cliVersion: null, app, appVersion: '1.18.2', appRunning: false });
     // Without a CLI of its own, the app's bundled one is OpenCode and has the app's version.
-    rmFile(join(home, '.opencode/bin/opencode'));
-    executable(join(app, 'Contents/Resources/opencode-cli'), 'exit 99\n');
+    rmFile(cli);
+    executable(join(app, 'Contents/Resources/opencode-cli'), planted);
     s = await json(['status', '--json']);
     assert.deepEqual(s.opencode, { cli: join(app, 'Contents/Resources/opencode-cli'), cliVersion: '1.18.2', app, appVersion: '1.18.2', appRunning: false });
-  });
-
-  await check('a CLI that hangs or prints no version gives a null version', async () => {
-    const cli = join(home, '.opencode/bin/opencode');
-    executable(cli, 'print -r -- "not a version"\n');
-    assert.equal((await json(['status', '--json'])).opencode.cliVersion, null);
-    executable(cli, 'exec /bin/sleep 30\n');
-    const began = Date.now();
-    const s = await json(['status', '--json']);
-    assert.equal(s.opencode.cli, cli); assert.equal(s.opencode.cliVersion, null);
-    assert.ok(Date.now() - began < 15000, 'the version probe is bounded');
-    rmFile(cli);
+    assert.equal(spawnSync('/bin/test', ['-e', ran]).status, 1, 'status ran the CLI');
   });
 
   await check('status reports an OpenCode app that is running', async () => {
@@ -180,6 +202,25 @@ try {
     assert.equal((await run(['status', '--json', 'x'])).status, 2);
   });
 
+  await check('status and detect print the JSON failure when detect.zsh is missing', async () => {
+    const file = join(release, 'detect.zsh'), saved = readFileSync(file);
+    rmFile(file);
+    try {
+      for (const args of [['status', '--json'], ['detect', '--json']]) {
+        const r = await run(args);
+        assert.equal(r.status, 1, args.join(' '));
+        const failure = JSON.parse(r.stdout);
+        assert.deepEqual(Object.keys(failure), ['ok', 'error', 'code']); assert.equal(failure.ok, false); assert.equal(failure.code, 'missing-file');
+      }
+      assert.equal((await run(['status'])).stdout, '');
+    } finally { writeFileSync(file, saved); }
+    // A release folder that is not under the engine's releases/ also answers in JSON.
+    const stray = join(temp, 'stray/bin');
+    mkdirs(temp, 'stray/bin'); copyFileSync(join(root, 'engine/agent-guard'), join(stray, 'agent-guard'));
+    const r = spawnSync('/bin/zsh', ['-f', join(stray, 'agent-guard'), 'status', '--json'], { env, encoding: 'utf8' });
+    assert.equal(r.status, 1); assert.deepEqual(JSON.parse(r.stdout).code, 'not-installed');
+  });
+
   await check('update --check --json reports available, current and failed lookups', async () => {
     stamp('v2026.11.01');
     assert.deepEqual(await json(['update', '--check', '--json']), { ok: true, status: 'available', installed: 'v2026.11.01', latest: 'v2026.11.05' });
@@ -208,7 +249,7 @@ try {
   // detect
   const folder = newHome('detect');
   mkdirs(folder, 'Developer/a/.git', 'Developer/b/c/.git', 'Developer/b/c/d/e/.git', 'Developer/node_modules/x/.git', 'Developer/.hidden/y/.git', 'Developer/plain/sub',
-    'Developer/b/node_modules/z/.git', 'Developer/b/.cache/w/.git', 'Projects/p/.git', 'Projects/q/.git', 'Projects/r/s/.git', 'Documents/GitHub/g/.git', 'elsewhere/linked/.git');
+    'Developer/b/node_modules/z/.git', 'Developer/b/.cache/w/.git', 'Developer/.dotrepo/.git', 'Developer/b/.dotrepo/.git', 'Projects/p/.git', 'Projects/q/.git', 'Projects/r/s/.git', 'Documents/GitHub/g/.git', 'elsewhere/linked/.git');
   write(join(folder, 'Developer/worktree/.git'), 'gitdir: /somewhere\n');
   symlinkSync(join(folder, 'elsewhere'), join(folder, 'Developer/link'));
   symlinkSync(join(folder, 'elsewhere/linked'), join(folder, 'Projects/linked-repo'));
@@ -218,8 +259,9 @@ try {
     const r = detectAlone(['--home', folder, '--json']);
     assert.equal(r.status, 0, r.stderr);
     const d = JSON.parse(r.stdout);
-    // Developer: a, worktree (a .git file), b/c = 3; node_modules, hidden folders, links and depth 3 do not count.
-    assert.deepEqual(repos(d), [['Developer', 3], ['Projects', 3], ['Documents/GitHub', 1]]);
+    // Developer: a, worktree (a .git file), b/c and the dot-named .dotrepo and b/.dotrepo = 5; node_modules, the
+    // children of hidden folders, links and depth 3 do not count. ~/Documents/GitHub is not looked at.
+    assert.deepEqual(repos(d), [['Developer', 5], ['Projects', 3]]);
     assert.equal(d.suggested, join(folder, 'Developer'));
     assert.equal(d.ok, true);
   });
@@ -332,6 +374,39 @@ try {
     executable(join(shim, 'opencode'), 'exit 0\n');
     const r = detectAlone(['--home', h, '--json'], { env: { PATH: `${shim}:/usr/bin:/bin` } });
     assert.equal(JSON.parse(r.stdout).opencode.cli, join(h, '.opencode/bin/opencode'));
+  });
+
+  await check('only absolute PATH entries are searched for the CLI', () => {
+    const h = newHome('relative-path');
+    executable(join(temp, 'relative-bin/opencode'), 'exit 0\n');
+    const r = detectAlone(['--home', h, '--json'], { env: { PATH: 'relative-bin:./relative-bin:/usr/bin:/bin' } });
+    assert.equal(JSON.parse(r.stdout).opencode.cli, null);
+    const a = detectAlone(['--home', h, '--json'], { env: { PATH: `${join(temp, 'relative-bin')}:/usr/bin:/bin` } });
+    assert.equal(JSON.parse(a.stdout).opencode.cli, join(temp, 'relative-bin/opencode'));
+  });
+
+  await check('config files are read only up to 1 MiB, through links, and only as one complete document', () => {
+    const doc = '{"model": "azure/x"}';
+    const used = (h) => JSON.parse(detectAlone(['--home', h, '--json']).stdout).cloud[2].usedByOpenCode;
+    const h = newHome('size');
+    const conf = join(h, '.config/opencode/opencode.json');
+    write(conf, doc); assert.equal(used(h), true);
+    write(conf, doc + ' '.repeat(1048576)); assert.equal(used(h), false, 'a file over 1 MiB');
+    write(conf, doc + ' '.repeat(1048576 - doc.length)); assert.equal(used(h), true, 'a file of exactly 1 MiB');
+    // The limit is on the link's target, not the link.
+    write(join(h, 'dotfiles/big.json'), doc + ' '.repeat(2 * 1048576));
+    rmFile(conf); symlinkSync(join(h, 'dotfiles/big.json'), conf); assert.equal(used(h), false, 'a link to a big file');
+    write(join(h, 'dotfiles/small.json'), doc);
+    rmFile(conf); symlinkSync(join(h, 'dotfiles/small.json'), conf); assert.equal(used(h), true, 'a link to a small file');
+    for (const text of [doc + ' stray', doc + '\n// comment\n}', doc + doc, doc + ' {"model": "anthropic/x"}', '// c\n' + doc + ' ,']) {
+      rmFile(conf); write(conf, text); assert.equal(used(h), false, text);
+    }
+    rmFile(conf); write(conf, '// c\n' + doc + '\n/* end */\n'); assert.equal(used(h), true, 'comments around one document');
+    const auth = join(h, '.local/share/opencode/auth.json');
+    rmFile(conf);
+    write(auth, '{"azure": {}} stray'); assert.equal(used(h), false);
+    write(auth, '{"azure": {}}' + ' '.repeat(1048576)); assert.equal(used(h), false);
+    write(auth, '{"azure": {}}'); assert.equal(used(h), true);
   });
 
   await check('standalone detect uses $HOME without --home, and refuses a bad home or usage', () => {

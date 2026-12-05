@@ -21,7 +21,7 @@ ag_detect_setup() {
   ag_detect_guard_engines=("$home/Library/Application Support/AgentGuard" "$home/Library/Application Support/OpenCodeGuard")
 }
 
-# PATH, the fixed install locations, then the desktop app's bundled CLI, as
+# The absolute PATH entries, the fixed install locations, then the desktop app's bundled CLI, as
 # next_cli in engine/launch finds it, apart from the recorded binding. A command
 # inside a guard engine folder is the guard's own shim, never OpenCode. REPLY is
 # the executable; 1 when there is none.
@@ -31,6 +31,7 @@ ag_detect_opencode_cli() {
   local d f e n
   ag_detect_setup
   for d in $path; do
+    [[ $d == /* ]] || continue
     for n in $ag_detect_cli_names; do
       f="$d/$n"
       [[ -x $f && ! -d $f ]] || continue
@@ -68,14 +69,46 @@ ag_detect_opencode_app() {
   return 1
 }
 
-# FILE FILTER: prints jq's output of FILTER over the JSON in FILE, which may have
-# comments and trailing commas as OpenCode's .jsonc does. 1 when FILE is not a
-# readable JSON file under 1 MiB or does not parse. FILTER must not fail on any
-# value, so a failure means the file is not JSON.
+# CLI: REPLY is the version of the OpenCode executable CLI, read from files and
+# never by running it, because the command may sit in a folder a session can
+# write. A Homebrew Cellar path names it in the version folder; an npm package
+# names it in the package.json above the resolved executable. 1 when neither
+# applies, for example for the opencode.ai installer's binary. The app's bundled
+# CLI takes the app's version from its Info.plist, which the caller reads.
+ag_detect_cli_version() {
+  emulate -L zsh
+  setopt extended_glob
+  local real=${1:A} dir v
+  if [[ $real == (#b)*/Cellar/[^/]##/([^/]##)/* ]]; then
+    v=${match[1]%%_<->}
+    [[ $v == <->.<->.<->* ]] && { REPLY=$v; return 0 }
+    return 1
+  fi
+  dir=${real:h}
+  repeat 4; do
+    if [[ -f $dir/package.json ]]; then
+      v=$(ag_detect_json "$dir/package.json" 'if type == "object" and (.name | type) == "string" and (.name | test("^(@opencode/|opencode)")) and (.version | type) == "string" then .version else empty end') || return 1
+      [[ $v == <->.<->.<->* && $v != *[[:space:]]* ]] && { REPLY=$v; return 0 }
+      return 1
+    fi
+    [[ $dir == / ]] && return 1
+    dir=${dir:h}
+  done
+  return 1
+}
+
+# FILE FILTER: prints jq's output of FILTER over the JSON document in FILE, which
+# may have comments and trailing commas as OpenCode's .jsonc does. 1 unless FILE
+# (after links) is a readable file of at most 1 MiB holding exactly one complete
+# JSON document; stray text after it is a parse error. Only the first MiB is
+# read. FILTER must not fail on any value, so a failure means the file is not JSON.
 ag_detect_json() {
-  [[ -f $1 && -r $1 && $(/usr/bin/stat -f %z -- "$1" 2>/dev/null) -le 1048576 ]] || return 1
-  /usr/bin/jq -r "$2" "$1" 2>/dev/null && return 0
-  /usr/bin/awk '
+  emulate -L zsh
+  local text
+  [[ -f $1 && -r $1 && $(/usr/bin/stat -L -f %z -- "$1" 2>/dev/null) -le 1048576 ]] || return 1
+  text=$(/usr/bin/head -c 1048576 -- "$1" 2>/dev/null) || return 1
+  print -r -- "$text" | /usr/bin/jq -rs "if length == 1 then (.[0] | ($2)) else empty end" 2>/dev/null && return 0
+  print -r -- "$text" | /usr/bin/awk '
     { buf = buf (NR > 1 ? "\n" : "") $0 }
     END {
       n = length(buf); out = ""; ws = ""; pend = 0; instr = 0
@@ -99,24 +132,27 @@ ag_detect_json() {
         out = out c
         if (c == "\"") instr = 1
       }
+      if (pend) out = out ","
       printf "%s", out
-    }' "$1" 2>/dev/null | /usr/bin/jq -r "$2" 2>/dev/null
+    }' 2>/dev/null | /usr/bin/jq -rs "if length == 1 then (.[0] | ($2)) else empty end" 2>/dev/null
 }
 
 # Folders at depth 1 and 2 below DIR that hold a .git, without following links,
-# skipping hidden folders and node_modules. REPLY is the count. The scan stops
-# at a fixed number of folders, so a huge tree cannot make it slow.
+# whatever their names. node_modules and .git are skipped, and a hidden folder at
+# depth 1 is counted but not entered. REPLY is the count. The scan stops at a
+# fixed number of folders, so a huge tree cannot make it slow.
 ag_detect_repos() {
   emulate -L zsh
   setopt extended_glob null_glob
   local top=$1 a b
   integer n=0 budget=20000
-  for a in $top/*(/); do
-    [[ ${a:t} == node_modules ]] && continue
+  for a in $top/*(/D); do
+    [[ ${a:t} == (node_modules|.git) ]] && continue
     (( budget-- > 0 )) || break
     [[ ( -d $a/.git || -f $a/.git ) && ! -L $a/.git ]] && (( n++ ))
-    for b in $a/*(/); do
-      [[ ${b:t} == node_modules ]] && continue
+    [[ ${a:t} == .* ]] && continue
+    for b in $a/*(/D); do
+      [[ ${b:t} == (node_modules|.git) ]] && continue
       (( budget-- > 0 )) || break 2
       [[ ( -d $b/.git || -f $b/.git ) && ! -L $b/.git ]] && (( n++ ))
     done
@@ -167,7 +203,7 @@ ag_detect_json_report() {
   local -a projects credential_args cloud_args
   integer top=-1
   ag_detect_setup
-  for c in "$home"/{Developer,Projects,dev,code,src,repos,github,Documents/GitHub}; do
+  for c in "$home"/{Developer,Projects,dev,code,src,repos,github}; do
     [[ -d $c ]] || continue
     ag_detect_repos "$c"
     projects+=("$c" "$REPLY")
@@ -190,6 +226,8 @@ ag_detect_json_report() {
       opencode: {cli: (if $cli == "" then null else $cli end), app: (if $app == "" then null else $app end)}}')
 }
 
+# The usage errors exit 2 without JSON; every other failure under --json is the
+# {"ok":false,...} object on stdout.
 ag_detect_main() {
   emulate -L zsh
   setopt no_unset extended_glob
@@ -201,6 +239,10 @@ ag_detect_main() {
       (*) print -ru2 'usage: detect.zsh [--home DIR] [--json]'; return 2 ;;
     esac
   done
+  if [[ ! -x /usr/bin/jq ]]; then
+    (( json )) && print -r -- '{"ok":false,"error":"/usr/bin/jq is missing","code":"missing-tool"}' || print -ru2 'detect: /usr/bin/jq is missing'
+    return 1
+  fi
   home=${given:-${HOME:-}}
   home=${home%/}
   if [[ $home != /* || ! -d $home ]]; then
@@ -208,7 +250,11 @@ ag_detect_main() {
     if (( json )); then /usr/bin/jq -cn --arg e "$text" '{ok: false, error: $e, code: "bad-home"}'; else print -ru2 -- "detect: $text"; fi
     return 1
   fi
-  ag_detect_json_report || return 1
+  if ! ag_detect_json_report 2>/dev/null || [[ -z $REPLY ]]; then
+    text='cannot build the report'
+    if (( json )); then /usr/bin/jq -cn --arg e "$text" '{ok: false, error: $e, code: "detect-failed"}'; else print -ru2 -- "detect: $text"; fi
+    return 1
+  fi
   if (( json )); then
     print -r -- "$REPLY"
   else
