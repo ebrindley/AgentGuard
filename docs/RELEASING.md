@@ -8,14 +8,20 @@ and notarized app to a GitHub release. It does not build or publish the
 For tag `v<V>` it attaches three assets:
 
 - `Agent-Guard-<V>.dmg`, a signed, notarized and stapled disk image holding
-  `Agent Guard.app` and an `Applications` link.
+  only `Agent Guard.app`. The app belongs in `~/Applications`, which the engine,
+  installer and sandbox profile all expect, so the image has no link to
+  `/Applications`. On first open the app offers to move itself into
+  `~/Applications`.
 - `Agent-Guard-<V>.zip`, a `ditto` archive of the signed, notarized and stapled app.
 - `Agent-Guard-<V>.zip.sha256`, its checksum in `shasum -a 256` format.
 
 ## What the workflow does
 
-1. `verify` resolves the tag to a commit and fails unless the `Full validation`
-   workflow has a successful run on exactly that commit. Full validation skips
+1. `verify` resolves the tag to a commit and fails unless all of these hold:
+   the commit is in the history of `main`; the `Full validation` workflow has a
+   successful run on exactly that commit with `main` as its branch (a push or a
+   dispatch); for a release event, the commit is the one the event names; and the
+   release exists and has none of the three app assets yet. Full validation skips
    pushes that change only Markdown or `backlog/`; for a release commit like that,
    run `Full validation` by dispatch on `main` while `main` is at that commit.
 2. `build` checks out that commit and runs `scripts/build-app.zsh` with the
@@ -28,8 +34,10 @@ For tag `v<V>` it attaches three assets:
    and notarizes and staples the image. The keychain and the key files are
    removed at the end even when a step fails. This job runs only commands written
    in the workflow file, not repository scripts.
-4. `publish` is the only job with write access. It uploads the three assets with
-   `gh release upload --clobber`, so a rerun replaces them.
+4. `publish` is the only job with write access. It looks the tag up again and stops
+   if it no longer points at the verified commit, stops if the release already
+   has any of the three assets, uploads them, and fails if any is missing
+   afterwards. It never overwrites an asset.
 
 The workflow runs when a release is published, or by dispatch with a tag.
 
@@ -98,6 +106,16 @@ GitHub: [Managing environments for deployment](https://docs.github.com/en/action
    rule with ref type Tag and the pattern `v*`. The `sign` job can then run only
    from a `v*` tag, which is where a release run starts.
 
+The tag rule matches a name, not a commit, so on its own it would let a `v*` tag
+on any branch reach the secrets. The `verify` job closes that: it requires the
+tagged commit to be in the history of `main`, which lands through pull requests
+that must pass the fast gate, and to have passed `Full validation` there. The
+workflow file that runs for a tag comes from the tagged commit, so it is also
+code that went through `main`. The remaining gap is a tag on a commit outside
+`main` whose workflow file drops `verify`; it still stops at the owner's approval
+of the `sign` job, so before approving, check that the run's commit is the one
+you released.
+
 ### 5. Secrets and variable
 
 Add these as environment secrets of `release`, so that only the `sign` job can
@@ -147,8 +165,11 @@ or use Actions > Release app > Run workflow in the web page, choose the tag in
 the ref picker and enter it again in the `tag` field. GitHub documents manual runs
 at [Manually running a workflow](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow).
 
-To retry a run that failed, use Re-run failed jobs on that run. Uploads replace
-earlier ones, so a rerun of `publish` is safe. A dispatch from the tag uses the
+To retry a run that failed, use Re-run failed jobs on that run. The workflow never
+overwrites a release asset, so a rerun of `publish` after a partial upload stops
+at the assets already there. To republish on purpose, delete the three app assets
+from the release first, in the release page or with
+`gh release delete-asset v<V> <asset name>`, then rerun. A dispatch from the tag uses the
 workflow file as it was at that tag. If the failure is in the workflow itself,
 the fix is not in the tag, so either release again with a new version, or add a
 `main` branch rule to the `release` environment and dispatch from `main`. The

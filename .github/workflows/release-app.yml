@@ -42,6 +42,8 @@ jobs:
           REPO: ${{ github.repository }}
           TAG: ${{ github.event.release.tag_name || inputs.tag }}
           TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          EVENT: ${{ github.event_name }}
+          EVENT_SHA: ${{ github.sha }}
         run: |
           if [[ ! $TAG =~ ^v[0-9A-Za-z][0-9A-Za-z.+-]*$ ]]; then
             echo "::error::Invalid release tag."
@@ -62,12 +64,32 @@ jobs:
             echo "::error::Tag $TAG does not resolve to a commit."
             exit 1
           fi
-          # Full validation must have succeeded on this exact commit before anything is signed.
-          count=$(gh api "repos/$REPO/actions/workflows/full.yml/runs?head_sha=$sha&status=success&per_page=1" --jq .total_count)
-          if [[ $count -lt 1 ]]; then
-            echo "::error::No successful Full validation run for $TAG ($sha). Run it on that commit first."
+          # A release run is bound to the commit the release event names.
+          if [[ $EVENT == release && $sha != "$EVENT_SHA" ]]; then
+            echo "::error::Tag $TAG points at $sha, not at the release event's commit $EVENT_SHA."
             exit 1
           fi
+          # Only code that went through main is signed: the commit must be in main's history.
+          status=$(gh api "repos/$REPO/compare/$sha...main" --jq .status)
+          if [[ $status != ahead && $status != identical ]]; then
+            echo "::error::$TAG ($sha) is not in the history of main."
+            exit 1
+          fi
+          # Full validation must have succeeded on this exact commit, on main.
+          count=$(gh api "repos/$REPO/actions/workflows/full.yml/runs?head_sha=$sha&branch=main&status=success&per_page=100" \
+            --jq "[.workflow_runs[] | select(.head_sha == \"$sha\" and .head_branch == \"main\" and (.event == \"push\" or .event == \"workflow_dispatch\"))] | length")
+          if [[ $count -lt 1 ]]; then
+            echo "::error::No successful Full validation run on main for $TAG ($sha). Run it on that commit first."
+            exit 1
+          fi
+          # Fail before the long jobs when the release is missing or already has an app asset.
+          names=$(gh release view "$TAG" --repo "$REPO" --json assets --jq '.assets[].name')
+          for name in "Agent-Guard-${TAG#v}.dmg" "Agent-Guard-${TAG#v}.zip" "Agent-Guard-${TAG#v}.zip.sha256"; do
+            if grep -qxF "$name" <<< "$names"; then
+              echo "::error::Release $TAG already has $name. Delete the app assets first to republish."
+              exit 1
+            fi
+          done
           {
             echo "tag=$TAG"
             echo "version=${TAG#v}"
@@ -92,6 +114,14 @@ jobs:
           VERSION: ${{ needs.verify.outputs.version }}
           TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
         run: scripts/build-app.zsh --version "$VERSION" --team-id "$TEAM_ID" --out "$RUNNER_TEMP/app"
+      # The Icon Composer icon needs actool from macOS 26; without it the app would
+      # silently fall back to the plain icon.
+      - name: Check the compiled icon
+        run: |
+          if [[ $(sw_vers -productVersion | cut -d. -f1) -ge 26 && ! -f "$RUNNER_TEMP/app/Agent Guard.app/Contents/Resources/Assets.car" ]]; then
+            echo "::error::Contents/Resources/Assets.car is missing from the built app."
+            exit 1
+          fi
       # upload-artifact drops modes and links, so the app travels as a ditto archive.
       - id: pack
         run: |
@@ -108,7 +138,8 @@ jobs:
   sign:
     needs: [verify, build]
     runs-on: macos-26
-    timeout-minutes: 90
+    # Signing, packaging and two notarization waits of at most 60 minutes each.
+    timeout-minutes: 150
     environment: release
     permissions:
       contents: read
@@ -248,7 +279,6 @@ jobs:
           rm -rf "$dmg_src"
           mkdir -p "$dmg_src"
           ditto "$app" "$dmg_src/Agent Guard.app"
-          ln -s /Applications "$dmg_src/Applications"
           hdiutil create -volname "Agent Guard" -srcfolder "$dmg_src" -fs HFS+ -format UDZO -ov "$out/Agent-Guard-$VERSION.dmg"
           codesign --force --sign "$IDENTITY" --keychain "$KEYCHAIN" --timestamp "$out/Agent-Guard-$VERSION.dmg"
           codesign --verify --strict --verbose=2 "$out/Agent-Guard-$VERSION.dmg"
@@ -307,8 +337,36 @@ jobs:
           REPO: ${{ github.repository }}
           TAG: ${{ needs.verify.outputs.tag }}
           VERSION: ${{ needs.verify.outputs.version }}
+          SHA: ${{ needs.verify.outputs.sha }}
         run: |
+          # The tag must still point at the commit that was verified and built.
+          ref=$(gh api "repos/$REPO/git/ref/tags/$TAG" --jq '.object | "\(.type) \(.sha)"')
+          type=${ref% *} sha=${ref#* }
+          if [[ $type == tag ]]; then
+            ref=$(gh api "repos/$REPO/git/tags/$sha" --jq '.object | "\(.type) \(.sha)"')
+            type=${ref% *} sha=${ref#* }
+          fi
+          if [[ $type != commit || $sha != "$SHA" ]]; then
+            echo "::error::Tag $TAG no longer points at the verified commit $SHA."
+            exit 1
+          fi
           cd "$RUNNER_TEMP/assets"
           sha256sum -c "Agent-Guard-$VERSION.zip.sha256"
-          gh release upload "$TAG" --repo "$REPO" --clobber \
-            "Agent-Guard-$VERSION.dmg" "Agent-Guard-$VERSION.zip" "Agent-Guard-$VERSION.zip.sha256"
+          files=("Agent-Guard-$VERSION.dmg" "Agent-Guard-$VERSION.zip" "Agent-Guard-$VERSION.zip.sha256")
+          # No overwrite: an existing asset stops the job. Delete the app assets first to republish.
+          names=$(gh release view "$TAG" --repo "$REPO" --json assets --jq '.assets[].name')
+          for name in "${files[@]}"; do
+            if grep -qxF "$name" <<< "$names"; then
+              echo "::error::Release $TAG already has $name. Delete the app assets first to republish."
+              exit 1
+            fi
+          done
+          gh release upload "$TAG" --repo "$REPO" "${files[@]}"
+          # A partial upload fails the job instead of leaving a mismatched set unnoticed.
+          names=$(gh release view "$TAG" --repo "$REPO" --json assets --jq '.assets[].name')
+          for name in "${files[@]}"; do
+            if ! grep -qxF "$name" <<< "$names"; then
+              echo "::error::$name is missing from release $TAG after the upload."
+              exit 1
+            fi
+          done

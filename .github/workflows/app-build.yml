@@ -8,7 +8,11 @@ on:
       - "app/**"
       - "scripts/build-app.zsh"
       - "scripts/compile-icon.zsh"
+      - "scripts/release.sh"
+      - "scripts/bootstrap.zsh"
       - "engine/**"
+      - "installer/**"
+      - "profiles/**"
       - ".github/workflows/app-build.yml"
   push:
     branches: [main]
@@ -16,7 +20,11 @@ on:
       - "app/**"
       - "scripts/build-app.zsh"
       - "scripts/compile-icon.zsh"
+      - "scripts/release.sh"
+      - "scripts/bootstrap.zsh"
       - "engine/**"
+      - "installer/**"
+      - "profiles/**"
       - ".github/workflows/app-build.yml"
 
 permissions:
@@ -36,6 +44,15 @@ jobs:
           persist-credentials: false
       - name: Build the development app
         run: scripts/build-app.zsh --dev --out "$RUNNER_TEMP/app"
+      # The Icon Composer icon needs actool from macOS 26; without it the app would
+      # silently fall back to the plain icon.
+      - name: Check the compiled icon
+        run: |
+          if [[ $(sw_vers -productVersion | cut -d. -f1) -ge 26 && ! -f "$RUNNER_TEMP/app/Agent Guard.app/Contents/Resources/Assets.car" ]]; then
+            echo "::error::Contents/Resources/Assets.car is missing from the built app."
+            exit 1
+          fi
+        shell: bash
       - name: Verify the signature
         run: codesign --verify --strict --verbose=2 "$RUNNER_TEMP/app/Agent Guard.app"
       - name: Swift package tests
