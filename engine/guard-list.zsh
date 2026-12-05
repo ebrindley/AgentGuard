@@ -4,6 +4,21 @@
 
 within() { [[ $2 == / || $1 == "$2" || $1 == "$2"/* ]] }
 
+# Applies . and .. and drops repeated slashes without consulting the disk. REPLY.
+lexical() {
+  local component resolved=/
+  local -a parts
+  parts=("${(@s:/:)1}")
+  for component in $parts; do
+    case $component in
+      (''|.) ;;
+      (..) resolved=${resolved:h} ;;
+      (*) resolved="${resolved%/}/$component" ;;
+    esac
+  done
+  REPLY=$resolved
+}
+
 # A list line that opens a section sets REPLY to its name.
 list_section() {
   case ${(U)1} in

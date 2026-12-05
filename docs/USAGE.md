@@ -413,9 +413,10 @@ agent-guard list project on|off                   # uncomment or comment @projec
 
 - `--json` prints one object. A read gives `path` (the list), `project` (whether
   `@project` is on), `entries` and `overrides`. Each entry has `section`
-  (`allow`, `readonly` or `deny`), `text` (the line, trimmed), `path` (absolute,
-  with `~`, quotes and Finder escapes read as the launcher reads them, links not
-  resolved), `exists` and `issue`. `overrides` lists each DENY entry that holds an
+  (`allow`, `readonly` or `deny`), `text` (the line as written, without its line
+  end), `path` (absolute, with `~`, quotes and Finder escapes read as the launcher
+  reads them, `.`, `..` and repeated slashes applied without consulting the disk,
+  links not resolved), `exists` and `issue`. `overrides` lists each DENY entry that holds an
   ALLOW or READ ONLY entry, as `{deny, covers}`.
 - `issue` is `null` or what the launcher would do with the line: `not-absolute`
   (skipped), `refused-essential` (a READ ONLY or DENY entry that holds an
@@ -428,12 +429,16 @@ agent-guard list project on|off                   # uncomment or comment @projec
   `refused-essential`, `refused-sensitive`, `not-absolute`, `missing` (ALLOW
   only) or `has-tab`; a missing DENY or READ ONLY path is added. The line goes
   after the last non-blank line of its section, and the heading is created at the
-  end of the file when it is absent. A path already listed under another section
-  is moved. One already listed under the same section changes nothing.
+  end of the file when it is absent. Paths are compared as `path` is read, so
+  `~/Projects/./app` and `~/Projects/app` are one path. A path already listed
+  under the section changes nothing, and no other line is touched, even when
+  another section lists it too. A path that is not in the section is moved from
+  the sections that list it.
   `{"ok":true,"changed":BOOL,"entry":{...}}` reports the result. A path with a
   backslash or whitespace is written in double quotes.
 - `remove` deletes every uncommented line whose path equals PATH, however it is
-  spelled. `project on` uncomments `# @project` under ALLOW, or adds `@project`
+  spelled. It applies none of the add checks, so it also removes a line with a
+  tab or one that is not absolute, which block a launch. `project on` uncomments `# @project` under ALLOW, or adds `@project`
   at the top of ALLOW; `project off` comments it out.
 - Every other byte of the file, its mode and a symlink to it stay as they are.
   The new file replaces the old by one rename, like the installer's `--projects`

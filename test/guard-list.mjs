@@ -182,8 +182,69 @@ try {
   r = ag('remove', p('Projects/app'), '--json');
   assert.deepEqual(r.json, { ok: true, changed: false });
   assert.equal(get(), `# ${p('Projects/app')}\nALLOW\n\nDENY\n${p('Projects/other')}\n`);
-  assert.equal(ag('remove', 'Projects', '--json').json.code, 'not-absolute');
+  assert.deepEqual(ag('remove', 'Projects', '--json').json, { ok: true, changed: false });
   console.log('ok   remove drops every uncommented line for a path');
+
+  // A path already in the section changes nothing, even when another section also lists it.
+  put(`ALLOW\n${p('Projects/app')}\n\nDENY\n${p('Projects/app')}\n`);
+  r = ag('add', 'allow', p('Projects/app'), '--json');
+  assert.deepEqual([r.status, r.json.changed], [0, false]);
+  assert.equal(get(), `ALLOW\n${p('Projects/app')}\n\nDENY\n${p('Projects/app')}\n`, 'the DENY line is kept');
+  r = ag('add', 'deny', p('Projects/app'), '--json');
+  assert.equal(r.json.changed, false);
+  assert.equal(get(), `ALLOW\n${p('Projects/app')}\n\nDENY\n${p('Projects/app')}\n`);
+  console.log('ok   add to a section that already lists the path touches no other line');
+
+  // Paths are compared lexically: . and .. and repeated slashes do not make a different entry.
+  put(`ALLOW\n~/Projects/./app\n${p('Projects//other/')}\n`);
+  r = ag('add', 'allow', p('Projects/app'), '--json');
+  assert.equal(r.json.changed, false);
+  assert.equal(r.json.entry.path, p('Projects/app'));
+  r = ag('add', 'deny', p('Projects/ref/../app'), '--json');
+  assert.deepEqual([r.status, r.json.changed], [0, true]);
+  assert.equal(get(), `ALLOW\n${p('Projects//other/')}\n\nDENY\n${p('Projects/ref/../app')}\n`, 'the ALLOW spelling is the one that moved');
+  r = ag('--json');
+  assert.deepEqual(r.json.entries.map((x) => x.path), [p('Projects/other'), p('Projects/app')]);
+  r = ag('remove', p('Projects/./other'), '--json');
+  assert.equal(r.json.changed, true);
+  r = ag('remove', p('Projects/x/../app'), '--json');
+  assert.equal(r.json.changed, true);
+  assert.equal(get(), 'ALLOW\n\nDENY\n');
+  console.log('ok   add, move and remove compare paths lexically');
+
+  // A list the launcher refuses can be repaired: remove takes a path with a tab, and a path that is not absolute.
+  put(`ALLOW\n${p('Projects/tab\tname')}\nrelative/dir\n${p('Projects/app')}\n`);
+  r = ag('--json');
+  assert.deepEqual(r.json.entries.map((x) => x.issue), ['has-tab', 'not-absolute', null]);
+  r = ag('remove', p('Projects/tab\tname'), '--json');
+  assert.deepEqual([r.status, r.json.changed], [0, true]);
+  r = ag('remove', 'relative/dir', '--json');
+  assert.equal(r.json.changed, true);
+  assert.equal(get(), `ALLOW\n${p('Projects/app')}\n`);
+  console.log('ok   remove takes a path with a tab or one that is not absolute');
+
+  // Names with characters a separator could be confused with, quotes and control characters.
+  const odd2 = ['us\x1fname', 'q"uote', 'ctl\x01x', 'back\\slash2', 'braces{},:'];
+  for (const n of odd2) mkdirSync(p('Projects', n), { recursive: true });
+  put('ALLOW\n');
+  for (const n of odd2) {
+    r = ag('add', 'allow', p('Projects', n), '--json');
+    assert.equal(r.status, 0, r.stdout);
+    assert.equal(r.json.entry.path, p('Projects', n));
+  }
+  r = ag('--json');
+  assert.deepEqual(r.json.entries.map((x) => [x.path, x.exists, x.issue]), odd2.map((n) => [p('Projects', n), true, null]));
+  assert.equal(r.json.entries[0].path.includes('\x1f'), true);
+  r = ag('remove', p('Projects', odd2[0]), '--json');
+  assert.equal(r.json.changed, true);
+  console.log('ok   JSON carries names with U+001F, quotes, control characters and backslashes');
+
+  // text is the line as written; only the line end goes.
+  put(`ALLOW\n  ~/Projects/app \t\r\n"${p('Projects/with space')}"\n`);
+  r = ag('--json');
+  assert.deepEqual(r.json.entries.map((x) => x.text), ['  ~/Projects/app \t', `"${p('Projects/with space')}"`]);
+  assert.deepEqual(r.json.entries.map((x) => x.path), [p('Projects/app'), p('Projects/with space')]);
+  console.log('ok   text keeps the line as written');
 
   // @project on and off.
   put(template);
@@ -250,6 +311,13 @@ try {
   console.log('ok   a symlinked list is written through the link; a broken link or a folder is refused');
 
   // The installer's lock is respected, and left clean. A live zsh holds it.
+  // A file under the old fixed staging name is left alone by a write.
+  put('ALLOW\n');
+  writeFileSync(join(listDir, '.Guard List.txt.partial'), 'someone else\n');
+  r = ag('add', 'allow', p('Projects/app'), '--json');
+  assert.equal(r.status, 0);
+  assert.equal(readFileSync(join(listDir, '.Guard List.txt.partial'), 'utf8'), 'someone else\n');
+  rmSync(join(listDir, '.Guard List.txt.partial'));
   put('ALLOW\n');
   const holder = spawn('/bin/zsh', ['-fc', 'sleep 30; true'], { stdio: 'ignore' });
   mkdirSync(lock);

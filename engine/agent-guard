@@ -261,7 +261,7 @@ pi_installed() { /usr/bin/jq -e 'any(.harnesses[]?; . == "pi")' "$engine/state/s
 # agent-guard list: reads and edits the Guard List by the launcher's own rules
 # (guard-list.zsh). An edit changes only the lines it names and keeps every other
 # byte, the file's mode and a symlinked list.
-typeset -a lg_lines lg_kind lg_sec lg_text lg_dpath
+typeset -a lg_lines lg_kind lg_sec lg_text lg_trim lg_dpath
 integer lg_json=0 lg_eol=1 lg_head=0 lg_tail=0
 lg_err= lg_issue= lg_exists=false lg_resolved= lg_why=
 
@@ -283,28 +283,30 @@ lg_read() {
   while IFS= read -r line || { [[ -n $line ]] && lg_eol=0 }; do lg_lines+=("$line"); done < "$list"
 }
 
-# The path a list line names, read as normalize's first step reads it but without
-# resolving links, so lines and paths can be compared.
+# The path a list line names, read as normalize's first step reads it and then made
+# lexical, as the launcher's @project paths are, without resolving links: the key
+# lines and paths are compared by. A line that is not absolute is kept as it is.
 lg_decode() {
   local p=$1 quoted=0
   if [[ $p == (\"*\"|\'*\') ]]; then p=${p[2,-2]}; quoted=1; fi
   if (( ! quoted )) && [[ $p == *\\* ]]; then p=${(Q)p}; fi
   [[ $p == '~' || $p == '~/'* ]] && p=$home${p#\~}
-  while [[ $p == ?*/ ]]; do p=${p%/}; done
+  if [[ $p == /* ]]; then lexical "$p"; p=$REPLY; fi
   REPLY=$p
 }
 
 # The kind of each line: header, entry, project (@project under ALLOW), project-off
-# (# @project under ALLOW) or other. sec is the section it is in, text the line
-# trimmed as the launcher trims it, dpath an entry's path.
+# (# @project under ALLOW) or other. sec is the section it is in, text the line as
+# written without its line end, trim the line trimmed as the launcher trims it, dpath
+# an entry's key.
 lg_classify() {
   local line section= i
-  lg_kind=() lg_sec=() lg_text=() lg_dpath=()
+  lg_kind=() lg_sec=() lg_text=() lg_trim=() lg_dpath=()
   for (( i = 1; i <= $#lg_lines; i++ )); do
-    lg_kind[i]=other lg_sec[i]=$section lg_text[i]= lg_dpath[i]=
+    lg_kind[i]=other lg_sec[i]=$section lg_text[i]=${lg_lines[i]%$'\r'} lg_trim[i]= lg_dpath[i]=
     line=${${lg_lines[i]%$'\r'}##[[:space:]]##}
     line=${line%%[[:space:]]##}
-    lg_text[i]=$line
+    lg_trim[i]=$line
     [[ -n $line ]] || continue
     if [[ $line == \#* ]]; then
       [[ $section == allow && ${${line#\#}##[[:space:]]##} == @project ]] && lg_kind[i]=project-off
@@ -349,23 +351,42 @@ lg_check() {
   return 0
 }
 
-# One entry as a JSON object: SECTION TEXT PATH EXISTS ISSUE.
-lg_entry_json() {
-  /usr/bin/jq -cn --arg s "$1" --arg t "$2" --arg p "$3" --arg x "$4" --arg i "$5" \
-    '{section: $s, text: $t, path: $p, exists: ($x == "true"), issue: (if $i == "" then null else $i end)}'
+# REPLY is STRING as a JSON string.
+lg_js() {
+  local s=$1 n
+  s=${s//\\/\\\\}
+  s=${s//\"/\\\"}
+  if [[ $s == *[[:cntrl:]]* ]]; then
+    for n in {1..31}; do
+      s=${s//${(#)n}/$(printf '\\u%04x' $n)}
+    done
+  fi
+  REPLY="\"$s\""
+}
+
+# REPLY is one entry as a JSON object: SECTION TEXT PATH EXISTS ISSUE.
+lg_obj() {
+  local s t p i=null
+  lg_js "$1"; s=$REPLY
+  lg_js "$2"; t=$REPLY
+  lg_js "$3"; p=$REPLY
+  if [[ -n $5 ]]; then lg_js "$5"; i=$REPLY; fi
+  REPLY="{\"section\":$s,\"text\":$t,\"path\":$p,\"exists\":$4,\"issue\":$i}"
 }
 
 lg_list() {
-  local i j d sep=$'\x1f' tab=$'\t'
+  local i j d
   integer project=0
-  local -a rows dpath dres cpath cres
+  local -a rows ents ovs dpath dres cpath cres
   lg_read
   lg_classify
   for (( i = 1; i <= $#lg_lines; i++ )); do
     [[ $lg_kind[i] != project ]] || project=1
     [[ $lg_kind[i] == entry ]] || continue
-    lg_check "$lg_sec[i]" "$lg_text[i]"
-    rows+=("E$sep$lg_sec[i]$sep$lg_text[i]$sep$lg_dpath[i]$sep$lg_exists$sep$lg_issue")
+    lg_check "$lg_sec[i]" "$lg_trim[i]"
+    lg_obj "$lg_sec[i]" "$lg_text[i]" "$lg_dpath[i]" $lg_exists "$lg_issue"
+    ents+=("$REPLY")
+    rows+=("$lg_sec[i]"$'\t'"$lg_text[i]"$'\t'"$lg_dpath[i]"$'\t'"$lg_exists"$'\t'"$lg_issue")
     # What the launcher keeps: a DENY entry even when it is missing, an ALLOW or
     # READ ONLY entry that passes its checks.
     case $lg_issue in
@@ -378,38 +399,38 @@ lg_list() {
   # A DENY entry that holds an ALLOW or READ ONLY entry overrides it.
   for (( i = 1; i <= $#dpath; i++ )); do
     for (( j = 1; j <= $#cpath; j++ )); do
-      within "$cres[j]" "$dres[i]" && rows+=("O$sep$dpath[i]$sep$cpath[j]")
+      within "$cres[j]" "$dres[i]" || continue
+      lg_js "$dpath[i]"; d=$REPLY
+      lg_js "$cpath[j]"
+      ovs+=("{\"deny\":$d,\"covers\":$REPLY}")
+      rows+=("DENY $dpath[i] overrides $cpath[j]")
     done
   done
   if (( lg_json )); then
-    { (( ! $#rows )) || print -rl -- "${rows[@]}" } | /usr/bin/jq -Rcn --arg path "$list" --argjson project $project '
-      [inputs | split("\u001f")] as $r
-      | {ok: true, path: $path, project: ($project == 1),
-         entries: [$r[] | select(.[0] == "E") | {section: .[1], text: .[2], path: .[3], exists: (.[4] == "true"),
-                                                 issue: (if .[5] == "" then null else .[5] end)}],
-         overrides: [$r[] | select(.[0] == "O") | {deny: .[1], covers: .[2]}]}'
+    lg_js "$list"
+    print -r -- "{\"ok\":true,\"path\":$REPLY,\"project\":$( (( project )) && print true || print false ),\"entries\":[${(j:,:)ents}],\"overrides\":[${(j:,:)ovs}]}" | /usr/bin/jq -c .
   else
     (( ! project )) || print -r -- '@project on'
-    for d in $rows; do
-      [[ $d == E* ]] || continue
-      d=${d#E$sep}
-      print -r -- "${d//$sep/$tab}"
-    done
-    for d in $rows; do
-      [[ $d == O* ]] || continue
-      d=${d#O$sep}
-      print -r -- "DENY ${d%%$sep*} overrides ${d##*$sep}"
-    done
+    print -rl -- $rows
   fi
 }
 
-# PATH as the command takes it: ~ expanded, trailing slashes dropped. REPLY.
-lg_arg() {
+# PATH as the command takes it: ~ expanded, trailing slashes dropped (REPLY, the
+# form that is written) and the key it is compared by (lg_key). A removal takes any
+# path a line can hold, so a list the launcher refuses can be repaired.
+lg_arg() {  # PATH add|remove
   local p=$1
-  [[ $p != *[$'\t\n']* ]] || lg_fail has-tab "the path contains a tab or newline: ${p//$'\n'/ }"
+  if [[ $2 == add && $p == *[$'\t\n']* ]]; then
+    lg_fail has-tab "the path contains a tab or newline: ${p//$'\n'/ }"
+  fi
   [[ $p == '~' || $p == '~/'* ]] && p=$home${p#\~}
-  [[ $p == /* ]] || lg_fail not-absolute "not a full path: $1"
-  while [[ $p == ?*/ ]]; do p=${p%/}; done
+  if [[ $p == /* ]]; then
+    while [[ $p == ?*/ ]]; do p=${p%/}; done
+    lexical "$p"; lg_key=$REPLY
+  else
+    [[ $2 == remove ]] || lg_fail not-absolute "not a full path: $1"
+    lg_key=$p
+  fi
   REPLY=$p
 }
 
@@ -429,18 +450,21 @@ lg_lock() {
   ag_lock || lg_fail busy "${lg_err:-cannot take $state/lock}"
 }
 
-# Replaces the list with lg_lines by the installer's own writer: one rename at the
-# resolved target, so a link stays a link and the mode is kept.
+# Replaces the list with lg_lines: a new file next to the resolved target, made by
+# mktemp so it is a name nothing else holds, takes the target's mode and is renamed
+# over it, so a link stays a link. Only that file is removed on failure.
 lg_commit() {
-  local tmp i
-  tmp=$(/usr/bin/mktemp "$state/list-edit.XXXXXX") || lg_fail write-failed "cannot create a file in $state"
-  {
+  local target=${list:A} tmp i
+  tmp=$(/usr/bin/mktemp "${target:h}/.${target:t}.XXXXXX") || lg_fail write-failed "cannot create a file next to $target"
+  if /bin/cp -p -- "$target" "$tmp" 2>/dev/null && {
     for (( i = 1; i <= $#lg_lines; i++ )); do
       if (( i == $#lg_lines && ! lg_eol )); then print -rn -- "$lg_lines[i]"; else print -r -- "$lg_lines[i]"; fi
     done
-  } > "$tmp" || { /bin/rm -f -- "$tmp"; lg_fail write-failed "cannot write $tmp" }
-  replace_file "$list" "$tmp" 2>/dev/null || { /bin/rm -f -- "$tmp"; lg_fail write-failed "cannot write $list" }
+  } > "$tmp" && /bin/mv -f -- "$tmp" "$target"; then
+    return 0
+  fi
   /bin/rm -f -- "$tmp"
+  lg_fail write-failed "cannot write $target"
 }
 
 # Removes the lines at the given indexes.
@@ -502,11 +526,11 @@ lg_append() {
 }
 
 lg_add() {  # SECTION PATH
-  local sec=$1 i text= changed
+  local sec=$1 i text= changed=false
   local -a other
   integer same=0
-  lg_arg "$2"
-  local p=$REPLY
+  lg_arg "$2" add
+  local p=$REPLY key=$lg_key
   lg_check $sec "$p" literal
   case $lg_issue in
     (not-absolute) lg_fail not-absolute "not a full path: $p" ;;
@@ -519,7 +543,7 @@ lg_add() {  # SECTION PATH
   lg_read
   lg_classify
   for (( i = 1; i <= $#lg_lines; i++ )); do
-    [[ $lg_kind[i] == entry && $lg_dpath[i] == "$p" ]] || continue
+    [[ $lg_kind[i] == entry && $lg_dpath[i] == "$key" ]] || continue
     if [[ $lg_sec[i] == $sec ]]; then
       (( same )) || text=$lg_text[i]
       same=1
@@ -527,20 +551,19 @@ lg_add() {  # SECTION PATH
       other+=($i)
     fi
   done
-  (( ! $#other )) || lg_drop $other
+  # A path already in the section changes nothing, whatever else lists it; only a
+  # path that was not there moves from the sections that hold it.
   if (( ! same )); then
+    (( ! $#other )) || lg_drop $other
     lg_line "$p"; text=$REPLY
     lg_append $sec "$text"
-  fi
-  if (( $#other || ! same )); then
     lg_commit
     changed=true
-  else
-    changed=false
   fi
   ag_unlock
   if (( lg_json )); then
-    /usr/bin/jq -cn --argjson c $changed --argjson e "$(lg_entry_json $sec "$text" "$p" $exists "$issue")" '{ok: true, changed: $c, entry: $e}'
+    lg_obj $sec "$text" "$key" $exists "$issue"
+    print -r -- "{\"ok\":true,\"changed\":$changed,\"entry\":$REPLY}" | /usr/bin/jq -c .
   elif [[ $changed == true ]]; then
     print -r -- "listed under ${${sec:u}/READONLY/READ ONLY}: $p"
   else
@@ -551,13 +574,13 @@ lg_add() {  # SECTION PATH
 lg_remove() {  # PATH
   local i changed=false
   local -a hit
-  lg_arg "$1"
-  local p=$REPLY
+  lg_arg "$1" remove
+  local p=$REPLY key=$lg_key
   lg_lock
   lg_read
   lg_classify
   for (( i = 1; i <= $#lg_lines; i++ )); do
-    [[ $lg_kind[i] == entry && $lg_dpath[i] == "$p" ]] && hit+=($i)
+    [[ $lg_kind[i] == entry && $lg_dpath[i] == "$key" ]] && hit+=($i)
   done
   if (( $#hit )); then
     lg_drop $hit

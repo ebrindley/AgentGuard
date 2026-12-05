@@ -348,19 +348,6 @@ fi
 typeset -a projects project_names
 integer ambiguous_update=0 project_requested=0
 opencode_v2_command=
-lexical() {
-  local component resolved=/
-  local -a parts
-  parts=("${(@s:/:)1}")
-  for component in $parts; do
-    case $component in
-      (''|.) ;;
-      (..) resolved=${resolved:h} ;;
-      (*) resolved="${resolved%/}/$component" ;;
-    esac
-  done
-  REPLY=$resolved
-}
 # Twin: profiles/pi/sandbox/pi-sandbox-preamble.zsh, the boundary refusals from
 # "Refuse dangerous boundaries" through agent_guard_protected; change both together.
 project_refusal() {
