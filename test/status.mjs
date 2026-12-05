@@ -82,9 +82,7 @@ try {
     const twin = spawnSync('/bin/zsh', ['-fc', `home=/h; source ${quote(join(root, 'engine/detect.zsh'))}; ag_detect_setup; print -rl -- $ag_detect_cli_search --- $ag_detect_app_paths --- $ag_detect_app_bundle_id --- $ag_detect_credentials`], { env: { PATH: '/usr/bin:/bin', HOME: '/h' }, encoding: 'utf8' });
     assert.equal(profile.status, 0, profile.stderr); assert.equal(twin.status, 0, twin.stderr);
     const a = profile.stdout.trim().split('\n'), b = twin.stdout.trim().split('\n');
-    // The twin adds ~/.pypirc and ~/.password-store to the profile's credential list.
-    assert.deepEqual(b.slice(0, -2), a);
-    assert.deepEqual(b.slice(-2), ['/h/.pypirc', '/h/.password-store']);
+    assert.deepEqual(b, a);
   });
 
   await check('status --json without OpenCode, a native app or stored settings', async () => {
@@ -280,12 +278,12 @@ try {
     assert.deepEqual(e.projects, []); assert.equal(e.suggested, null);
   });
 
-  await check('detect lists the built-in credential folders and ~/.pypirc and ~/.password-store', () => {
+  await check('detect lists the OpenCode profile credential folders', () => {
     const h = newHome('credentials');
     mkdirs(h, '.ssh', '.password-store', '.config/git'); write(join(h, '.pypirc'), 'x'); write(join(h, '.config/git/credentials'), 'x');
     symlinkSync(join(h, 'nowhere'), join(h, '.netrc'));
     const d = JSON.parse(detectAlone(['--home', h, '--json']).stdout);
-    const expected = ['.ssh', '.gnupg', '.aws', '.git-credentials', '.netrc', '.npmrc', '.secrets', '.docker/config.json', '.kube/config', '.config/git/credentials', '.pypirc', '.password-store'];
+    const expected = ['.ssh', '.gnupg', '.aws', '.git-credentials', '.netrc', '.npmrc', '.secrets', '.docker/config.json', '.kube/config', '.config/git/credentials', '.config/gcloud', '.azure', '.pypirc', '.password-store'];
     assert.deepEqual(d.credentials.map((c) => c.path), expected.map((p) => join(h, p)));
     assert.deepEqual(d.credentials.filter((c) => c.present).map((c) => c.path.slice(h.length + 1)), ['.ssh', '.netrc', '.config/git/credentials', '.pypirc', '.password-store']);
   });
