@@ -36,7 +36,21 @@ executable without a shell should be given the absolute path of the shim,
 your home folder.
 
 For the desktop app, open `~/Applications/Agent Guard.app` instead of
-`OpenCode.app`. Inside guarded OpenCode, the `agent_guard_status` tool reports
+`OpenCode.app`. Whether the app is the native
+app or the older AppleScript applet, `opencode-gui` is what it runs. The native
+app sets `AGENT_GUARD_APP=1` (and `AGENT_GUARD_APP_AUTO_UPDATE=1` with automatic
+updates on). Then the launcher shows no dialog, prints `agent-guard-stage: <id>`
+lines on standard output (`opencode-found`, `opencode-update-check`,
+`opencode-update-install` when it installs an update, `opening`), and ends a
+failure with `agent-guard-error: <code>: <message>` as the last line on standard
+error, with the code `opencode-running`, `opencode-missing`, `update-failed`,
+`project-off` or `other`. The installer prints its own stages (`prepare`,
+`assemble`, `selftest`, `switch`, `verify`, `finish`) the same way, and never
+rebuilds the native app. To install from a downloaded archive, run the release's
+`install.sh --archive agent-guard-<version>.tar.gz`; it refuses an archive of
+another version or one that does not match the SHA-256 built into that
+`install.sh`, and needs no `.sha256` file. The installer refuses to run when
+`~/Applications/Agent Guard.app` is a link; remove the link first. Inside guarded OpenCode, the `agent_guard_status` tool reports
 the loaded advisory plugin and its observed guard release. Run `agent-guard doctor` from Terminal outside
 the guard; [diagnostic coverage](OPERATIONS.md#diagnostic-coverage) explains
 what that check verifies and what it skips.
@@ -258,6 +272,11 @@ major, a dialog shows the offered and installed versions and `The update runs
 without Agent Guard's protection.`, with the buttons Later and Update. Later,
 or a lookup that fails or takes longer than two seconds, opens the installed
 app and asks again next time.
+
+When the native Agent Guard app opens OpenCode, the launcher shows no dialog or
+window of its own. It installs this update without asking when automatic updates
+are on in the app, and skips it otherwise; the stored `update-check` preference
+still turns the offer off.
 
 Update runs outside the guard, with a progress window, and writes its output to
 `~/Agent Guard/last-opencode-update.log`. Agent Guard downloads the macOS build

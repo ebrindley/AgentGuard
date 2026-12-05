@@ -15,6 +15,28 @@ log=
 (( $# )) && shift
 launch_args=("$@")
 
+# The native app starts the Desktop launch with AGENT_GUARD_APP=1: no dialog or
+# window, the progress as agent-guard-stage lines on stdout, and a failure as a
+# final agent-guard-error line on stderr (docs/DESIGN.md section 6, The app protocol).
+integer app_mode=0
+if [[ $mode == gui && ${AGENT_GUARD_APP:-} == 1 ]]; then app_mode=1; fi
+failure_code=other
+integer error_printed=0 app_opened=0
+app_stage() {
+  if (( app_mode )); then
+    print -r -- "agent-guard-stage: $1"
+    [[ $1 != opening ]] || app_opened=1
+  fi
+  return 0
+}
+# Any other way the launcher stops before OpenCode starts, such as a log it cannot
+# write, still ends with a coded line. After exec the trap no longer exists.
+app_exit() {
+  (( $1 == 0 || error_printed || app_opened )) ||
+    print -ru2 -- "agent-guard-error: other: Agent Guard stopped before OpenCode started (status $1)${log:+. Details: $log}"
+}
+if (( app_mode )); then trap 'app_exit $?' EXIT; fi
+
 # A refusal before the launch writes its header is appended as its own entry, so
 # it is not read as part of the launch whose log it follows. The stage line stays
 # last for agent-guard diagnose.
@@ -27,6 +49,7 @@ unlock_app_projects() {
   fi
 }
 show_alert() {
+  (( ! app_mode )) || return 0
   /usr/bin/osascript -e 'on run argv' -e 'display alert "Agent Guard" message (item 1 of argv) as critical' -e 'end run' "$1" >/dev/null 2>&1 || true
 }
 fail() {
@@ -39,10 +62,19 @@ fail() {
     } 2>/dev/null >> "$log" || true
   fi
   print -ru2 -- "agent-guard: $*"
-  if [[ $mode == gui ]]; then
+  if (( app_mode )); then
+    print -ru2 -- "agent-guard-error: $failure_code: ${*//$'\n'/ }"
+    error_printed=1
+  elif [[ $mode == gui ]]; then
     show_alert "$*"
   fi
   exit 1
+}
+# CODE MESSAGE...: fail with a code the app matches on.
+fail_code() {
+  failure_code=$1
+  shift
+  fail "$@"
 }
 
 # Resolve the account before reading any executable profile. No ambient override.
@@ -284,18 +316,19 @@ fi
 # entry, after the open session's content.
 if [[ $mode == gui && $harness == opencode ]]; then
   failure_stage=host-launch
-  find_app || fail "OpenCode.app not found"
+  find_app || fail_code opencode-missing "OpenCode.app not found"
   app=$REPLY
   main=$(/usr/bin/plutil -extract CFBundleExecutable raw "$app/Contents/Info.plist" 2>/dev/null) && [[ -n $main ]] ||
     fail "Cannot read the executable name in $app/Contents/Info.plist. Reinstall OpenCode."
   if /usr/bin/pgrep -u "$my_uid" -x "$main" >/dev/null; then
     if (( $#app_given )); then
-      fail "OpenCode is already open, so no dropped folder was added. Quit OpenCode, open Agent Guard, then drop the folder again."
+      fail_code opencode-running "OpenCode is already open, so no dropped folder was added. Quit OpenCode, open Agent Guard, then drop the folder again."
     fi
-    fail "OpenCode is already open. If you opened it from Agent Guard, click OpenCode in the Dock to show its window. Otherwise quit OpenCode, then open Agent Guard."
+    fail_code opencode-running "OpenCode is already open. If you opened it from Agent Guard, click OpenCode in the Dock to show its window. Otherwise quit OpenCode, then open Agent Guard."
   fi
   [[ -f $app/Contents/MacOS/$main && -x $app/Contents/MacOS/$main ]] ||
     fail "OpenCode.app at $app has no executable to start. Reinstall OpenCode."
+  app_stage opencode-found
   failure_stage=configuration
 fi
 if [[ $mode == (cli|gui) ]]; then
@@ -580,7 +613,7 @@ while IFS= read -r line || [[ -n $line ]]; do
 done < "$list"
 # Dropped folders need @project on; the app has no other way to use them.
 (( ! $#app_given || app_listed )) ||
-  fail "@project is off in $list, so the dropped folder was not added. Remove the # before @project under ALLOW to turn it on."
+  fail_code project-off "@project is off in $list, so the dropped folder was not added. Remove the # before @project under ALLOW to turn it on."
 
 sbpl() { local s=${1//\\/\\\\}; REPLY="\"${s//\"/\\\"}\"" }
 typeset -aU user_readonly skill_roots skill_pins skill_configs config_roots protected_targets pi_guard
@@ -989,7 +1022,7 @@ fi
 # The plugin loads through current, which an update can move; AGENT_GUARD_RELEASE
 # tells it to use this release.
 export AGENT_GUARD_SANDBOXED=1 AGENT_GUARD_RELEASE=${release:t}
-unset AGENT_GUARD_OUTER_SANDBOX
+unset AGENT_GUARD_OUTER_SANDBOX AGENT_GUARD_APP AGENT_GUARD_APP_AUTO_UPDATE
 # Twin, with the peer runtime grants added to the profile above:
 # profiles/pi/sandbox/pi-sandbox-preamble.zsh, AG_PEER_RELEASE; change both together.
 export AGENT_GUARD_PEER_PATH=${AGENT_GUARD_PEER_PATH:-$PATH}
@@ -1012,6 +1045,7 @@ record_app_projects() {
   app_new=()
 }
 lock_app_projects
+app_stage opening
 (( ! managed )) || opencode_managed "$managed_cli" "$@"
 record_app_projects
 if [[ $harness == opencode && $mode == cli ]] && opencode_browser_cli_requested "${launch_args[@]}"; then
