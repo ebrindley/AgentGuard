@@ -15,6 +15,28 @@ log=
 (( $# )) && shift
 launch_args=("$@")
 
+# The native app starts the Desktop launch with AGENT_GUARD_APP=1: no dialog or
+# window, the progress as agent-guard-stage lines on stdout, and a failure as a
+# final agent-guard-error line on stderr (docs/DESIGN.md section 6, The app protocol).
+integer app_mode=0
+if [[ $mode == gui && ${AGENT_GUARD_APP:-} == 1 ]]; then app_mode=1; fi
+failure_code=other
+integer error_printed=0 app_opened=0
+app_stage() {
+  if (( app_mode )); then
+    print -r -- "agent-guard-stage: $1"
+    [[ $1 != opening ]] || app_opened=1
+  fi
+  return 0
+}
+# Any other way the launcher stops before OpenCode starts, such as a log it cannot
+# write, still ends with a coded line. After exec the trap no longer exists.
+app_exit() {
+  (( $1 == 0 || error_printed || app_opened )) ||
+    print -ru2 -- "agent-guard-error: other: Agent Guard stopped before OpenCode started (status $1)${log:+. Details: $log}"
+}
+if (( app_mode )); then trap 'app_exit $?' EXIT; fi
+
 # A refusal before the launch writes its header is appended as its own entry, so
 # it is not read as part of the launch whose log it follows. The stage line stays
 # last for agent-guard diagnose.
@@ -27,6 +49,7 @@ unlock_app_projects() {
   fi
 }
 show_alert() {
+  (( ! app_mode )) || return 0
   /usr/bin/osascript -e 'on run argv' -e 'display alert "Agent Guard" message (item 1 of argv) as critical' -e 'end run' "$1" >/dev/null 2>&1 || true
 }
 fail() {
@@ -39,10 +62,19 @@ fail() {
     } 2>/dev/null >> "$log" || true
   fi
   print -ru2 -- "agent-guard: $*"
-  if [[ $mode == gui ]]; then
+  if (( app_mode )); then
+    print -ru2 -- "agent-guard-error: $failure_code: ${*//$'\n'/ }"
+    error_printed=1
+  elif [[ $mode == gui ]]; then
     show_alert "$*"
   fi
   exit 1
+}
+# CODE MESSAGE...: fail with a code the app matches on.
+fail_code() {
+  failure_code=$1
+  shift
+  fail "$@"
 }
 
 # Resolve the account before reading any executable profile. No ambient override.
@@ -112,7 +144,8 @@ alert() {
   return 0
 }
 
-within() { [[ $2 == / || $1 == "$2" || $1 == "$2"/* ]] }
+# within, list_section, normalize and the essential and sensitive roots.
+source "$release/guard-list.zsh" || fail 'cannot load guard-list.zsh'
 
 # Engine folders: Agent Guard's and OpenCode Guard's. A command that resolves
 # into one of them starts a guard, not the harness; following it can loop.
@@ -234,16 +267,6 @@ fi
 export HOME=$home
 [[ -r $list ]] || fail "cannot read $list"
 
-# A list line that opens a section sets REPLY to its name.
-list_section() {
-  case ${(U)1} in
-    (ALLOW(|[[:space:]]#[-:#]*)) REPLY=allow ;;
-    (READ([[:space:]]##|-)ONLY(|[[:space:]]#[-:#]*)) REPLY=readonly ;;
-    (DENY(|[[:space:]]#[-:#]*)) REPLY=deny ;;
-    (*) return 1 ;;
-  esac
-}
-
 # The app's own arguments (docs/DESIGN.md section 4, @project in the app):
 # --project PATH, repeatable, takes the next argument as one literal folder, and
 # --project-query asks whether the app needs a first folder. Everything else goes
@@ -293,18 +316,19 @@ fi
 # entry, after the open session's content.
 if [[ $mode == gui && $harness == opencode ]]; then
   failure_stage=host-launch
-  find_app || fail "OpenCode.app not found"
+  find_app || fail_code opencode-missing "OpenCode.app not found"
   app=$REPLY
   main=$(/usr/bin/plutil -extract CFBundleExecutable raw "$app/Contents/Info.plist" 2>/dev/null) && [[ -n $main ]] ||
     fail "Cannot read the executable name in $app/Contents/Info.plist. Reinstall OpenCode."
   if /usr/bin/pgrep -u "$my_uid" -x "$main" >/dev/null; then
     if (( $#app_given )); then
-      fail "OpenCode is already open, so no dropped folder was added. Quit OpenCode, open Agent Guard, then drop the folder again."
+      fail_code opencode-running "OpenCode is already open, so no dropped folder was added. Quit OpenCode, open Agent Guard, then drop the folder again."
     fi
-    fail "OpenCode is already open. If you opened it from Agent Guard, click OpenCode in the Dock to show its window. Otherwise quit OpenCode, then open Agent Guard."
+    fail_code opencode-running "OpenCode is already open. If you opened it from Agent Guard, click OpenCode in the Dock to show its window. Otherwise quit OpenCode, then open Agent Guard."
   fi
   [[ -f $app/Contents/MacOS/$main && -x $app/Contents/MacOS/$main ]] ||
     fail "OpenCode.app at $app has no executable to start. Reinstall OpenCode."
+  app_stage opencode-found
   failure_stage=configuration
 fi
 if [[ $mode == (cli|gui) ]]; then
@@ -348,50 +372,6 @@ if (( ${installed[(Ie)pi]} )) && [[ -e $f || -L $f ]]; then
   pi_wrappers=(${${(M)${(f)out}:#[A-Za-z0-9._-]##}:#(.|..)})
 fi
 
-# An entry's meaning must not depend on filesystem state a session can write:
-# a quoted entry is taken literally, an unquoted one has its Finder escapes
-# removed, and neither choice consults the disk. Every symlink the resolution
-# passes through is reported in link_nodes so the caller can pin it. A second
-# argument takes the path as it is, for one that is not a list line.
-normalize() {
-  local p=$1 component target resolved=/ quoted=0 hops=0
-  local -a parts
-  if [[ -z ${2:-} ]]; then
-    if [[ $p == (\"*\"|\'*\') ]]; then p=${p[2,-2]}; quoted=1; fi
-    if (( ! quoted )) && [[ $p == *\\* ]]; then p=${(Q)p}; fi
-    [[ $p == '~' || $p == '~/'* ]] && p=$home${p#\~}
-  fi
-  [[ $p == /* ]] || return 1
-  # Follow one link at a time, so every link on the way is recorded, and apply
-  # .. to what is already resolved. Resolving a whole chain in one step would
-  # leave the links inside it unrecorded and so replaceable.
-  # Missing suffixes remain usable for DENY and READ ONLY entries.
-  parts=("${(@s:/:)p}")
-  while (( $#parts )); do
-    component=$parts[1]
-    shift parts
-    case $component in
-      (''|.) continue ;;
-      (..) resolved=${resolved:h}; continue ;;
-    esac
-    target="${resolved%/}/$component"
-    if [[ -L $target ]]; then link_nodes+=("$target"); fi
-    # A dangling link keeps its own name, as the rules for a missing target say,
-    # so it is recorded but not followed.
-    if [[ -L $target && -e $target ]] && (( hops < 32 )); then
-      (( ++hops ))
-      component=$(/usr/bin/readlink -- "$target") || return 1
-      # A relative target resolves against the link's own folder, which
-      # resolved already names; an absolute one restarts from the root.
-      [[ $component == /* ]] && resolved=/
-      parts=("${(@s:/:)component}" "${(@)parts}")
-      continue
-    fi
-    resolved=$target
-  done
-  REPLY=$resolved
-}
-
 # @project (docs/DESIGN.md section 4): the folder the session was started for.
 # resolve_project sets the array reply to the canonical paths (zero or one in a
 # terminal launch, every remembered and dropped folder in the app), or returns 1
@@ -401,19 +381,6 @@ normalize() {
 typeset -a projects project_names
 integer ambiguous_update=0 project_requested=0
 opencode_v2_command=
-lexical() {
-  local component resolved=/
-  local -a parts
-  parts=("${(@s:/:)1}")
-  for component in $parts; do
-    case $component in
-      (''|.) ;;
-      (..) resolved=${resolved:h} ;;
-      (*) resolved="${resolved%/}/$component" ;;
-    esac
-  done
-  REPLY=$resolved
-}
 # Twin: profiles/pi/sandbox/pi-sandbox-preamble.zsh, the boundary refusals from
 # "Refuse dangerous boundaries" through agent_guard_protected; change both together.
 project_refusal() {
@@ -600,11 +567,7 @@ resolve_project() {
 print -r -- "Agent Guard $mode ${release:t} $(/bin/date '+%Y-%m-%d %H:%M:%S')" > "$log"
 header_written=1
 
-essential=(/ $home $home/Library $home/.config $home/.local $home/.cache
-           /usr /bin /sbin /System /Library /private /dev /opt /Applications)
-sensitive=($home/Library/Application\ Support $home/.config $home/.local)
 typeset -a allow readonly deny scoped
-typeset -aU link_nodes
 section=
 while IFS= read -r line || [[ -n $line ]]; do
   line=${${line%$'\r'}##[[:space:]]##}
@@ -650,7 +613,7 @@ while IFS= read -r line || [[ -n $line ]]; do
 done < "$list"
 # Dropped folders need @project on; the app has no other way to use them.
 (( ! $#app_given || app_listed )) ||
-  fail "@project is off in $list, so the dropped folder was not added. Remove the # before @project under ALLOW to turn it on."
+  fail_code project-off "@project is off in $list, so the dropped folder was not added. Remove the # before @project under ALLOW to turn it on."
 
 sbpl() { local s=${1//\\/\\\\}; REPLY="\"${s//\"/\\\"}\"" }
 typeset -aU user_readonly skill_roots skill_pins skill_configs config_roots protected_targets pi_guard
@@ -1126,7 +1089,7 @@ fi
 # The plugin loads through current, which an update can move; AGENT_GUARD_RELEASE
 # tells it to use this release.
 export AGENT_GUARD_SANDBOXED=1 AGENT_GUARD_RELEASE=${release:t}
-unset AGENT_GUARD_OUTER_SANDBOX
+unset AGENT_GUARD_OUTER_SANDBOX AGENT_GUARD_APP AGENT_GUARD_APP_AUTO_UPDATE
 # Twin, with the peer runtime grants added to the profile above:
 # profiles/pi/sandbox/pi-sandbox-preamble.zsh, AG_PEER_RELEASE; change both together.
 export AGENT_GUARD_PEER_PATH=${AGENT_GUARD_PEER_PATH:-$PATH}
@@ -1149,6 +1112,7 @@ record_app_projects() {
   app_new=()
 }
 lock_app_projects
+app_stage opening
 (( ! managed )) || opencode_managed "$managed_cli" "$@"
 record_app_projects
 if [[ $harness == opencode && $mode == cli ]] && opencode_browser_cli_requested "${launch_args[@]}"; then

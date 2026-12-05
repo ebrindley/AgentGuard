@@ -112,6 +112,19 @@ function run(argv) {
 JXA
 }
 
+# MODE: 0 in the native app's Desktop launch (AGENT_GUARD_APP=1): no dialog,
+# window or notification, and the app, not this launch, owns Agent Guard's own
+# update. Progress is reported as agent-guard-stage lines (ag_app_stage).
+ag_app_mode() {
+  [[ ${1:-} == gui && ${AGENT_GUARD_APP:-} == 1 ]]
+}
+
+# MODE ID: one progress line for the app.
+ag_app_stage() {
+  if ag_app_mode "$1"; then print -r -- "agent-guard-stage: $2"; fi
+  return 0
+}
+
 # ARG...: 0 to go on to the offer, 1 when this launch makes none: a restart
 # handoff (the marker is consumed), a nested launch, a help or version request
 # among ARG, or the stored preference being off.
@@ -158,7 +171,9 @@ ag_update_ask() {
 ag_update_run() {
   local mode=$1 offered=$2 run=$3 log=$4 helper= rc=0
   shift 4
-  if [[ $mode == gui ]]; then
+  if ag_app_mode "$mode"; then
+    $run "$offered" > "$log" 2>&1 || rc=$?
+  elif [[ $mode == gui ]]; then
     {
       ag_update_window_source
       /usr/bin/osascript -l JavaScript -e "$REPLY" "$log" $$ "$@" >/dev/null 2>&1 &
@@ -178,7 +193,9 @@ ag_update_run() {
 
 # MODE NAME OFFERED: tells the operator the update was installed.
 ag_update_notify() {
-  if [[ $1 == gui ]]; then
+  if ag_app_mode "$1"; then
+    return 0
+  elif [[ $1 == gui ]]; then
     /usr/bin/osascript -e 'on run argv' -e 'display notification (item 1 of argv) with title "'"$2"'"' -e 'end run' "$2 updated to ${3#v}." >/dev/null 2>&1 || true
   else
     print -ru2 -- "$2 updated to ${3#v}."
@@ -196,7 +213,11 @@ ag_update_notify() {
 #   log            the file that receives the output of a desktop run
 #   window_label   the first label of the desktop progress window
 #   window_stages  lines the run prints that replace the label (optional)
-# ARG... are the launch's arguments, which the gate reads.
+#   stage_check    the app stage printed before the lookup (optional)
+#   stage_install  the app stage printed before the run (optional)
+# ARG... are the launch's arguments, which the gate reads. In the native app's
+# launch the offer is accepted without asking when AGENT_GUARD_APP_AUTO_UPDATE is 1
+# and skipped otherwise.
 # Returns 0 when nothing was installed (no offer, a failed lookup, a declined or
 # unanswered offer), 1 when an accepted updater failed and 2 when it reported
 # success, with the offered version in REPLY. A failed lookup is optional.
@@ -207,10 +228,16 @@ ag_update_offer() {
   local -A p=("${(@kv)${(P)2}}")
   shift 2
   ag_update_gate "$@" || return 0
+  [[ -z ${p[stage_check]:-} ]] || ag_app_stage "$mode" "${p[stage_check]}"
   ag_update_check "${p[lookup]}" "${p[same_major]:-}" || return 0
   # A product's run function may use reply for its own results.
   installed=$reply[1] offered=$reply[2]
-  ag_update_ask "$mode" "${p[name]}" "$offered" "$installed" "${p[note]:-}" || return 0
+  if ag_app_mode "$mode"; then
+    [[ ${AGENT_GUARD_APP_AUTO_UPDATE:-} == 1 ]] || return 0
+    [[ -z ${p[stage_install]:-} ]] || ag_app_stage "$mode" "${p[stage_install]}"
+  else
+    ag_update_ask "$mode" "${p[name]}" "$offered" "$installed" "${p[note]:-}" || return 0
+  fi
   ag_update_run "$mode" "$offered" "${p[run]}" "${p[log]}" "${p[name]}" "${p[window_label]}" ${(f)p[window_stages]:-} || return 1
   [[ ${p[defer_notify]:-} == 1 ]] || ag_update_notify "$mode" "${p[name]}" "$offered"
   # The desktop run's window source was the last REPLY.
@@ -229,6 +256,7 @@ ag_update_startup() {
   emulate -L zsh
   setopt no_unset extended_glob
   local mode=$1 rc=0
+  ag_app_mode "$mode" && return 0
   local -A agent_guard=(
     name 'Agent Guard'
     lookup ag_update_lookup_agent_guard

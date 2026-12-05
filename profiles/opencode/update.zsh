@@ -107,6 +107,8 @@ opencode_offer() {
     defer_notify 1
     log "$(opencode_update_log)"
     window_label 'Updating OpenCode…'
+    stage_check opencode-update-check
+    stage_install opencode-update-install
   )
   shift 3
   ag_update_offer "$mode" opencode_product "$@"
@@ -374,15 +376,15 @@ opencode_desktop_launch_offer() {
   case $rc in
     (1)
       opencode_hand_route app
-      fail "the OpenCode update failed and the app was not changed. To update by hand, $REPLY. Details: $(opencode_update_log)"
+      fail_code update-failed "the OpenCode update failed and the app was not changed. To update by hand, $REPLY. Details: $(opencode_update_log)"
       ;;
     (2)
       offered=$REPLY
       found=$(/usr/bin/plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist" 2>/dev/null) || found=
       [[ $found == "$offered" ]] ||
-        fail "the OpenCode update did not install the version offered: expected $offered, found ${found:-none}."
+        fail_code update-failed "the OpenCode update did not install the version offered: expected $offered, found ${found:-none}."
       main=$(/usr/bin/plutil -extract CFBundleExecutable raw "$app/Contents/Info.plist" 2>/dev/null) && [[ -x $app/Contents/MacOS/$main ]] ||
-        fail "the updated OpenCode has no executable to start."
+        fail_code update-failed "the updated OpenCode has no executable to start."
       ag_update_notify "$mode" OpenCode "$offered"
       ;;
   esac

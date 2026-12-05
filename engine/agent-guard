@@ -1,9 +1,22 @@
 #!/bin/zsh -f
-# usage: agent-guard doctor|diagnose [--json]|version|update [--check|--to TAG] [--no-prompt] [--restore-edit-permissions] [--approval-preference auto|host]|update-check [on|off]|cloud-login [aws|gcloud|azure on|off] [--json]|uninstall|bind [OPTIONS]|wrapper add|remove|list|app-projects [remove PATH]
+# usage: agent-guard doctor|diagnose [--json]|version|status [--json]|detect [--json]|update [--check [--json]|--to TAG] [--no-prompt] [--restore-edit-permissions] [--approval-preference auto|host]|update-check [on|off]|cloud-login [aws|gcloud|azure on|off] [--json]|uninstall|bind [OPTIONS]|wrapper add|remove|list|app-projects [remove PATH]|list [add allow|readonly|deny PATH|remove PATH|project on|off] [--json]
 emulate -L zsh
 setopt no_unset pipe_fail extended_glob
 
-die() { print -ru2 -- "agent-guard: $*"; exit 1 }
+# With --json, status, detect and update --check report a failure as the JSON
+# object on stdout; die_code names it (set it in front of the call).
+integer json_fail=0
+[[ ${1:-} == (status|detect|update) && ${argv[(Ie)--json]} -gt 0 ]] && json_fail=1
+die_code=failed
+die() {
+  if (( json_fail )); then
+    /usr/bin/jq -cn --arg e "$*" --arg c "$die_code" '{ok: false, error: $e, code: $c}' 2>/dev/null ||
+      print -r -- '{"ok":false,"error":"agent-guard failed","code":"failed"}'
+  else
+    print -ru2 -- "agent-guard: $*"
+  fi
+  exit 1
+}
 
 # Each command as its usage syntax, a tab and its help line. The usage message
 # joins the syntaxes; help prints the first word of each with its help line.
@@ -11,13 +24,16 @@ typeset -a cmds=(
   $'doctor\tCheck installed components; note warnings and skips'
   $'diagnose [--json]\tCollect sanitized installation and failure observations (--json prints JSON)'
   $'version\tShow the installed release and recorded file changes'
-  $'update [--check|--to TAG] [--no-prompt] [--restore-edit-permissions] [--approval-preference auto|host]\tInstall the latest stable release (--check only checks; --to TAG installs that tag)'
+  $'status [--json]\tShow the installed release, OpenCode and the cloud logins, without the network'
+  $'detect [--json]\tList project folders, credential folders, cloud logins and where OpenCode is'
+  $'update [--check [--json]|--to TAG] [--no-prompt] [--restore-edit-permissions] [--approval-preference auto|host]\tInstall the latest stable release (--check only checks; --to TAG installs that tag)'
   $'update-check [on|off]\tShow or change startup update checks'
   $'cloud-login [aws|gcloud|azure on|off] [--json]\tShow or change the cloud logins OpenCode sessions can use'
   $'uninstall\tRemove the guard; retain ~/Agent Guard'
   $'bind [OPTIONS]\tRecord the Pi, OMP and Node executables the Pi launcher runs'
   $'wrapper add|remove|list\tInstall, remove or list custom Pi wrappers'
   $'app-projects [remove PATH]\tList or forget the folders @project grants OpenCode Desktop'
+  $'list [add allow|readonly|deny PATH|remove PATH|project on|off] [--json]\tShow or edit the Guard List (--json prints JSON)'
 )
 usage() { print -ru2 -- "usage: agent-guard ${(j:|:)${(@)cmds%%$'\t'*}}"; exit 2 }
 help() {
@@ -36,12 +52,12 @@ help() {
 # direct child of releases/ in the account-derived engine folder, as in launch.
 release=${0:A:h:h}
 [[ ${release:h:t} == releases && ${release:t} == [0-9A-Za-z.+-]## && -f $release/RELEASE && -f $release/account.zsh ]] ||
-  die "not an installed release: $release"
-source "$release/account.zsh" || die 'cannot load account.zsh'
-account_home || die 'cannot resolve account home'
+  die_code=not-installed die "not an installed release: $release"
+source "$release/account.zsh" || die_code=load-failed die 'cannot load account.zsh'
+account_home || die_code=no-account die 'cannot resolve account home'
 home=${REPLY:A}
 engine="$home/Library/Application Support/AgentGuard"
-[[ ${release:h} == "$engine/releases" ]] || die "not an installed release: $release"
+[[ ${release:h} == "$engine/releases" ]] || die_code=not-installed die "not an installed release: $release"
 
 # The installer's functions: guard probe, lock, recovery and the harness and
 # migration modules (install.sh loads installer/ of this release).
@@ -137,11 +153,83 @@ version() {
   exit $drift
 }
 
+# update --check --json: RC is ag_update_available's status, which left reply as
+# (installed latest) when the lookup compared two tags. Exit 0 even when the
+# lookup failed; the status says so. A tag that is not v<digits>(.<digits>)*, such
+# as a checkout's, is reported as null.
+update_check_json() {
+  local installed= latest= state=failed
+  [[ -f $engine/state/stamp.json ]] && installed=$(/usr/bin/jq -r '.tag // empty' "$engine/state/stamp.json" 2>/dev/null)
+  [[ -n $installed || -f $engine/state/stamp.json ]] || installed="v$(<"$release/VERSION")"
+  case $1 in
+    (0) state=available; installed=$reply[1]; latest=$REPLY ;;
+    (1) state=current
+        if (( $#reply == 2 )); then installed=$reply[1]; latest=$reply[2]; fi ;;
+  esac
+  [[ $installed == v<->(.<->)# ]] || installed=
+  /usr/bin/jq -cn --arg state "$state" --arg installed "$installed" --arg latest "$latest" \
+    '{ok: true, status: $state, installed: (if $installed == "" then null else $installed end), latest: (if $latest == "" then null else $latest end)}'
+}
+
+# status [--json]: the installed release, the stored preferences and where OpenCode
+# is, from local files only; it never runs OpenCode. The CLI's version comes from
+# the app's Info.plist, a package.json or a Cellar folder name (ag_detect_cli_version
+# in detect.zsh), else null. The cloud logins are the store's (agent-guard cloud-login), off when
+# the file is missing or unreadable.
+status() {
+  local stamp="$engine/state/stamp.json" store="$engine/state/cloud-logins.json" native="$home/Applications/Agent Guard.app"
+  local cli= cliv= app= appv= exe= sj='{}' logins='{"aws":"off","gcloud":"off","azure":"off"}' check=on out
+  integer json=0 running=0 is_native=0
+  (( $# == 0 )) || [[ $# == 1 && $1 == --json ]] || usage
+  (( $# )) && json=1
+  [[ -f $release/detect.zsh ]] || die_code=missing-file die "$release/detect.zsh is missing; reinstall Agent Guard"
+  source "$release/detect.zsh" || die_code=load-failed die 'cannot load detect.zsh'
+  [[ -f $stamp ]] && sj=$(/usr/bin/jq -c 'if type == "object" then . else {} end' "$stamp" 2>/dev/null || print -r -- '{}')
+  [[ -f $store ]] && logins=$(/usr/bin/jq -c '{aws: (if .aws == "on" then "on" else "off" end), gcloud: (if .gcloud == "on" then "on" else "off" end), azure: (if .azure == "on" then "on" else "off" end)}' "$store" 2>/dev/null || print -r -- "$logins")
+  [[ -r $engine/state/update-check && $(<"$engine/state/update-check") == off ]] && check=off
+  [[ -x $native/Contents/MacOS/AgentGuard && $(/usr/bin/plutil -extract AGNativeApp raw -o - "$native/Contents/Info.plist" 2>/dev/null) == true ]] && is_native=1
+  if ag_detect_opencode_app; then
+    app=$REPLY
+    appv=$(/usr/bin/plutil -extract CFBundleShortVersionString raw -o - "$app/Contents/Info.plist" 2>/dev/null)
+    exe=$(/usr/bin/plutil -extract CFBundleExecutable raw -o - "$app/Contents/Info.plist" 2>/dev/null)
+    [[ -n $exe ]] && /usr/bin/pgrep -u "$(/usr/bin/id -u)" -x "$exe" >/dev/null 2>&1 && running=1
+  fi
+  if ag_detect_opencode_cli; then
+    cli=$REPLY
+    if [[ -n $app && ${cli:A} == ${app:A}/Contents/Resources/opencode-cli ]]; then
+      cliv=$appv
+    elif ag_detect_cli_version "$cli"; then
+      cliv=$REPLY
+    fi
+  fi
+  out=$(/usr/bin/jq -cn --argjson s "$sj" --argjson logins "$logins" --arg v "$(<"$release/VERSION")" --arg rid "${release:t}" \
+    --arg check "$check" --arg list "$home/Agent Guard/Guard List.txt" --argjson native $is_native \
+    --arg cli "$cli" --arg cliv "$cliv" --arg app "$app" --arg appv "$appv" --argjson running $running '
+    def none: if . == "" then null else . end;
+    def tag: if type == "string" and test("^v[0-9]+(\\.[0-9]+)*$") then . else null end;
+    {ok: true, version: (($s.version | strings) // $v), tag: (if ($s.tag | type) == "string" then ($s.tag | tag) else ("v" + $v | tag) end), release: (($s.release | strings) // $rid),
+     harnesses: (($s.harnesses | arrays) // ["opencode"]), updateCheck: $check, guardList: $list, nativeApp: ($native == 1),
+     opencode: {cli: ($cli | none), cliVersion: ($cliv | none), app: ($app | none), appVersion: ($appv | none), appRunning: ($running == 1)},
+     cloudLogins: $logins}') || die_code=status-failed die 'cannot build the status'
+  if (( json )); then
+    print -r -- "$out"
+  else
+    /usr/bin/jq -r '"Agent Guard \(.version) (\(.tag // "no release tag")), release \(.release)",
+      "Harnesses: \(.harnesses | join(", "))",
+      "Startup update checks: \(.updateCheck)",
+      "Guard List: \(.guardList)",
+      "Native app: \(if .nativeApp then "installed" else "not installed" end)",
+      "OpenCode CLI: \(.opencode.cli // "not found")\(if .opencode.cliVersion then " (" + .opencode.cliVersion + ")" else "" end)",
+      "OpenCode app: \(.opencode.app // "not found")\(if .opencode.appVersion then " (" + .opencode.appVersion + ")" else "" end)\(if .opencode.appRunning then ", running" else "" end)",
+      "Cloud logins: aws \(.cloudLogins.aws), gcloud \(.cloudLogins.gcloud), azure \(.cloudLogins.azure)"' <<<"$out"
+  fi
+}
+
 # Runs the latest release's bootstrap, with the same verification, staging, gate
 # and rollback as a fresh install. Downloads use this compiled base, never the
 # environment.
 update() {
-  source "$release/updates.zsh" || die "cannot load updates.zsh"
+  source "$release/updates.zsh" || die_code=load-failed die "cannot load updates.zsh"
   local repo='https://github.com/ebrindley/AgentGuard'; local -a curl_proto=(--proto '=https' --proto-redir '=https')
   local url="$repo/releases/latest/download/install.sh" text tag cur= target=
   local -a lines tags bootstrap_args=(--update)
@@ -149,15 +237,20 @@ update() {
   while (( $# )); do
     case $1 in
       (--check)
-        (( $# == 1 )) || usage
+        (( $# == 1 )) || [[ $# == 2 && $2 == --json ]] || usage
         integer check_rc=0
+        reply=()
         ag_update_available || check_rc=$?
+        if (( $# == 2 )); then update_check_json $check_rc; return 0; fi
         case $check_rc in
           (0) print -r -- "Agent Guard ${REPLY#v} is available." ;;
           (1) print -r -- 'No newer comparable stable release is available.' ;;
           (*) die 'could not check for updates; try again later' ;;
         esac
         return 0 ;;
+      (--json)
+        [[ $# == 2 && $2 == --check ]] || usage
+        set -- --check --json ;;
       (--to)
         [[ -z $target && $# -ge 2 && $2 == v<->(.<->)# ]] || usage
         target=$2; shift 2 ;;
@@ -257,6 +350,415 @@ uninstall() {
 
 # Pi is installed when the stamp's harnesses list names it; stamps before 0.2.0 have none.
 pi_installed() { /usr/bin/jq -e 'any(.harnesses[]?; . == "pi")' "$engine/state/stamp.json" >/dev/null 2>&1 }
+
+# agent-guard list: reads and edits the Guard List by the launcher's own rules
+# (guard-list.zsh). An edit changes only the lines it names and keeps every other
+# byte, the file's mode and a symlinked list.
+typeset -a lg_lines lg_kind lg_sec lg_text lg_trim lg_dpath
+integer lg_json=0 lg_eol=1 lg_head=0 lg_tail=0
+lg_err= lg_issue= lg_exists=false lg_resolved= lg_why=
+
+lg_fail() {  # CODE MESSAGE [STATUS]
+  (( $+functions[ag_unlock] )) && ag_unlock
+  if (( lg_json )); then
+    /usr/bin/jq -cn --arg e "$2" --arg c "$1" '{ok: false, error: $e, code: $c}'
+  else
+    print -ru2 -- "agent-guard: $2"
+  fi
+  exit ${3:-1}
+}
+lg_usage() { lg_fail usage 'usage: agent-guard list [add allow|readonly|deny PATH|remove PATH|project on|off] [--json]' 2 }
+
+lg_read() {
+  local line
+  [[ -f $list && -r $list ]] || lg_fail no-list "cannot read the Guard List: $list"
+  lg_lines=() lg_eol=1
+  while IFS= read -r line || { [[ -n $line ]] && lg_eol=0 }; do lg_lines+=("$line"); done < "$list"
+}
+
+# The path a list line names, read as normalize's first step reads it and then made
+# lexical, as the launcher's @project paths are, without resolving links: the key
+# lines and paths are compared by. A line that is not absolute is kept as it is.
+lg_decode() {
+  local p=$1 quoted=0
+  if [[ $p == (\"*\"|\'*\') ]]; then p=${p[2,-2]}; quoted=1; fi
+  if (( ! quoted )) && [[ $p == *\\* ]]; then p=${(Q)p}; fi
+  [[ $p == '~' || $p == '~/'* ]] && p=$home${p#\~}
+  if [[ $p == /* ]]; then lexical "$p"; p=$REPLY; fi
+  REPLY=$p
+}
+
+# The kind of each line: header, entry, project (@project under ALLOW), project-off
+# (# @project under ALLOW) or other. sec is the section it is in, text the line as
+# written without its line end, trim the line trimmed as the launcher trims it, dpath
+# an entry's key.
+lg_classify() {
+  local line section= i
+  lg_kind=() lg_sec=() lg_text=() lg_trim=() lg_dpath=()
+  for (( i = 1; i <= $#lg_lines; i++ )); do
+    lg_kind[i]=other lg_sec[i]=$section lg_text[i]=${lg_lines[i]%$'\r'} lg_trim[i]= lg_dpath[i]=
+    line=${${lg_lines[i]%$'\r'}##[[:space:]]##}
+    line=${line%%[[:space:]]##}
+    lg_trim[i]=$line
+    [[ -n $line ]] || continue
+    if [[ $line == \#* ]]; then
+      [[ $section == allow && ${${line#\#}##[[:space:]]##} == @project ]] && lg_kind[i]=project-off
+      continue
+    fi
+    if list_section "$line"; then section=$REPLY; lg_kind[i]=header; lg_sec[i]=$section; continue; fi
+    [[ -n $section ]] || continue
+    if [[ $line == @project ]]; then
+      [[ $section == allow ]] && lg_kind[i]=project
+      continue
+    fi
+    lg_kind[i]=entry
+    lg_decode "$line"; lg_dpath[i]=$REPLY
+  done
+}
+
+# The launcher's checks on an entry, in its order. SECTION and TEXT, a list line, or
+# with a third argument a path taken as it is. Sets lg_issue (empty, has-tab,
+# not-absolute, refused-essential, refused-sensitive or missing), lg_why (the root a
+# refusal names), lg_exists and lg_resolved.
+lg_check() {
+  local sec=$1 e
+  lg_issue= lg_why= lg_exists=false lg_resolved=
+  if [[ $2 == *[$'\t\n']* ]]; then lg_issue=has-tab; return 0; fi
+  link_nodes=()
+  normalize "$2" ${3:+$3} || { lg_issue=not-absolute; return 0 }
+  lg_resolved=$REPLY
+  [[ ! -e $lg_resolved ]] || lg_exists=true
+  if [[ $sec != allow ]]; then
+    for e in $essential; do
+      within "$e" "$lg_resolved" && { lg_issue=refused-essential lg_why=$e; return 0 }
+    done
+  fi
+  if [[ $sec == deny ]]; then
+    [[ $lg_exists == true ]] || lg_issue=missing
+  elif [[ $sec == allow ]]; then
+    [[ $lg_exists == true ]] || { lg_issue=missing; return 0 }
+    for e in $sensitive; do
+      within "$e" "$lg_resolved" && { lg_issue=refused-sensitive lg_why=$e; return 0 }
+    done
+  fi
+  return 0
+}
+
+# REPLY is STRING as a JSON string.
+lg_js() {
+  local s=$1 n
+  s=${s//\\/\\\\}
+  s=${s//\"/\\\"}
+  if [[ $s == *[[:cntrl:]]* ]]; then
+    for n in {0..31}; do
+      s=${s//${(#)n}/$(printf '\\u%04x' $n)}
+    done
+  fi
+  REPLY="\"$s\""
+}
+
+# REPLY is one entry as a JSON object: SECTION TEXT PATH EXISTS ISSUE.
+lg_obj() {
+  local s t p i=null
+  lg_js "$1"; s=$REPLY
+  lg_js "$2"; t=$REPLY
+  lg_js "$3"; p=$REPLY
+  if [[ -n $5 ]]; then lg_js "$5"; i=$REPLY; fi
+  REPLY="{\"section\":$s,\"text\":$t,\"path\":$p,\"exists\":$4,\"issue\":$i}"
+}
+
+lg_list() {
+  local i j d
+  integer project=0
+  local -a rows ents ovs dpath dres cpath cres
+  lg_read
+  lg_classify
+  for (( i = 1; i <= $#lg_lines; i++ )); do
+    [[ $lg_kind[i] != project ]] || project=1
+    [[ $lg_kind[i] == entry ]] || continue
+    lg_check "$lg_sec[i]" "$lg_trim[i]"
+    lg_obj "$lg_sec[i]" "$lg_text[i]" "$lg_dpath[i]" $lg_exists "$lg_issue"
+    ents+=("$REPLY")
+    rows+=("$lg_sec[i]"$'\t'"$lg_text[i]"$'\t'"$lg_dpath[i]"$'\t'"$lg_exists"$'\t'"$lg_issue")
+    # What the launcher keeps: a DENY entry even when it is missing, an ALLOW or
+    # READ ONLY entry that passes its checks.
+    case $lg_issue in
+      (has-tab|not-absolute|refused-*) ;;
+      (missing) if [[ $lg_sec[i] == deny ]]; then dpath+=("$lg_dpath[i]"); dres+=("$lg_resolved"); fi ;;
+      (*) if [[ $lg_sec[i] == deny ]]; then dpath+=("$lg_dpath[i]"); dres+=("$lg_resolved")
+          else cpath+=("$lg_dpath[i]"); cres+=("$lg_resolved"); fi ;;
+    esac
+  done
+  # A DENY entry that holds an ALLOW or READ ONLY entry overrides it.
+  for (( i = 1; i <= $#dpath; i++ )); do
+    for (( j = 1; j <= $#cpath; j++ )); do
+      within "$cres[j]" "$dres[i]" || continue
+      lg_js "$dpath[i]"; d=$REPLY
+      lg_js "$cpath[j]"
+      ovs+=("{\"deny\":$d,\"covers\":$REPLY}")
+      rows+=("DENY $dpath[i] overrides $cpath[j]")
+    done
+  done
+  if (( lg_json )); then
+    lg_js "$list"
+    print -r -- "{\"ok\":true,\"path\":$REPLY,\"project\":$( (( project )) && print true || print false ),\"entries\":[${(j:,:)ents}],\"overrides\":[${(j:,:)ovs}]}" | /usr/bin/jq -c .
+  else
+    (( ! project )) || print -r -- '@project on'
+    (( ! $#rows )) || print -rl -- $rows
+  fi
+}
+
+# PATH as the command takes it: ~ expanded, trailing slashes dropped (REPLY, the
+# form that is written) and the key it is compared by (lg_key). A removal takes any
+# path a line can hold, so a list the launcher refuses can be repaired.
+lg_arg() {  # PATH add|remove
+  local p=$1
+  if [[ $2 == add && $p == *[$'\t\n']* ]]; then
+    lg_fail has-tab "the path contains a tab or newline: ${p//$'\n'/ }"
+  fi
+  [[ $p == '~' || $p == '~/'* ]] && p=$home${p#\~}
+  if [[ $p == /* ]]; then
+    while [[ $p == ?*/ ]]; do p=${p%/}; done
+    lexical "$p"; lg_key=$REPLY
+  else
+    [[ $2 == remove ]] || lg_fail not-absolute "not a full path: $1"
+    lg_key=$p
+  fi
+  REPLY=$p
+}
+
+# Whether line I lists the path with key KEY that resolves to RESOLVED (empty when it
+# is not an absolute path). Two spellings with one key can reach different places
+# through a link, and the launcher grants what they resolve to, so one is not the other.
+lg_same() {  # I KEY RESOLVED
+  [[ $lg_kind[$1] == entry && $lg_dpath[$1] == "$2" ]] || return 1
+  link_nodes=()
+  if normalize "$lg_trim[$1]"; then [[ $REPLY == "$3" ]]; else [[ -z $3 ]]; fi
+}
+
+# The line that lists a path, quoted when an unquoted line would be read differently.
+lg_line() {
+  REPLY=$1
+  [[ $1 != (*\\*|*[[:space:]]*) ]] || REPLY="\"$1\""
+}
+
+# A write starts only outside a guard and while no other install holds the lock.
+lg_lock() {
+  ag_locked=0
+  source "$release/install.sh" --lib || lg_fail internal "cannot load $release/install.sh"
+  ag_err() { lg_err=$* }
+  ag_init || lg_fail internal "${lg_err:-cannot start the installer}"
+  ag_probe || lg_fail in-session "${lg_err:-cannot write $state}"
+  ag_lock || lg_fail busy "${lg_err:-cannot take $state/lock}"
+}
+
+# Replaces the list with lg_lines: a new file next to the resolved target, made by
+# mktemp so it is a name nothing else holds, takes the target's mode and is renamed
+# over it, so a link stays a link. Only that file is removed on failure.
+lg_commit() {
+  local target=${list:A} tmp i
+  tmp=$(/usr/bin/mktemp "${target:h}/.${target:t}.XXXXXX") || lg_fail write-failed "cannot create a file next to $target"
+  if /bin/cp -p -- "$target" "$tmp" 2>/dev/null && {
+    for (( i = 1; i <= $#lg_lines; i++ )); do
+      if (( i == $#lg_lines && ! lg_eol )); then print -rn -- "$lg_lines[i]"; else print -r -- "$lg_lines[i]"; fi
+    done
+  } > "$tmp" && /bin/mv -f -- "$tmp" "$target"; then
+    return 0
+  fi
+  /bin/rm -f -- "$tmp"
+  lg_fail write-failed "cannot write $target"
+}
+
+# Removes the lines at the given indexes.
+lg_drop() {
+  local i
+  local -a keep
+  local -A gone
+  for i; do gone[$i]=1; done
+  (( lg_eol || ! ${+gone[$#lg_lines]} )) || lg_eol=1
+  for (( i = 1; i <= $#lg_lines; i++ )); do
+    (( ${+gone[$i]} )) || keep+=("$lg_lines[i]")
+  done
+  lg_lines=("${keep[@]}")
+  lg_classify
+}
+
+# Puts the lines after line AFTER, ended as that line is.
+lg_splice() {
+  local after=$1 cr= l
+  local -a new
+  shift
+  [[ $lg_lines[after] != *$'\r' ]] || cr=$'\r'
+  (( after < $#lg_lines )) || lg_eol=1
+  for l; do new+=("$l$cr"); done
+  lg_lines[after+1,after]=("${new[@]}")
+  lg_classify
+}
+
+# The first heading of SECTION: lg_head is its line (0 when there is none) and lg_tail
+# the last line of its block that is not blank, or the heading.
+lg_find() {
+  local i
+  lg_head=0 lg_tail=0
+  for (( i = 1; i <= $#lg_lines; i++ )); do
+    if [[ $lg_kind[i] == header ]]; then
+      (( ! lg_head )) || break
+      [[ $lg_sec[i] == $1 ]] && lg_head=$i lg_tail=$i
+      continue
+    fi
+    (( ! lg_head )) || [[ -z ${lg_lines[i]//[[:space:]]/} ]] || lg_tail=$i
+  done
+}
+
+# Puts the lines at the end of SECTION, after a new heading when it has none.
+lg_append() {
+  local sec=$1 name cr=
+  shift
+  lg_find $sec
+  if (( lg_head )); then lg_splice $lg_tail "$@"; return 0; fi
+  case $sec in (allow) name=ALLOW ;; (readonly) name='READ ONLY' ;; (deny) name=DENY ;; esac
+  if (( $#lg_lines )); then
+    [[ $lg_lines[-1] != *$'\r' ]] || cr=$'\r'
+    [[ -z ${lg_lines[-1]//[[:space:]]/} ]] || lg_lines+=("$cr")
+  fi
+  lg_lines+=("$name$cr")
+  lg_eol=1
+  lg_classify
+  lg_splice $#lg_lines "$@"
+}
+
+lg_add() {  # SECTION PATH
+  local sec=$1 i text= changed=false
+  local -a other
+  integer same=0
+  lg_arg "$2" add
+  local p=$REPLY key=$lg_key
+  lg_check $sec "$p" literal
+  case $lg_issue in
+    (not-absolute) lg_fail not-absolute "not a full path: $p" ;;
+    (refused-essential) lg_fail refused-essential "${${sec:u}/READONLY/READ ONLY} cannot list $p, which holds $lg_why, a folder the guard needs" ;;
+    (refused-sensitive) lg_fail refused-sensitive "ALLOW is too broad: $p holds $lg_why" ;;
+    (missing) [[ $sec == deny ]] || lg_fail missing "ALLOW needs a folder or file that exists: $p" ;;
+  esac
+  local exists=$lg_exists issue=$lg_issue resolved=$lg_resolved
+  lg_lock
+  lg_read
+  lg_classify
+  for (( i = 1; i <= $#lg_lines; i++ )); do
+    lg_same $i "$key" "$resolved" || continue
+    if [[ $lg_sec[i] == $sec ]]; then
+      if (( ! same )); then
+        # The stored line's own status, as list shows it.
+        text=$lg_text[i]
+        lg_check $sec "$lg_trim[i]"
+        exists=$lg_exists issue=$lg_issue
+      fi
+      same=1
+    else
+      other+=($i)
+    fi
+  done
+  # A path already in the section changes nothing, whatever else lists it; only a
+  # path that was not there moves from the sections that hold it.
+  if (( ! same )); then
+    (( ! $#other )) || lg_drop $other
+    lg_line "$p"; text=$REPLY
+    lg_append $sec "$text"
+    lg_commit
+    changed=true
+  fi
+  ag_unlock
+  if (( lg_json )); then
+    lg_obj $sec "$text" "$key" $exists "$issue"
+    print -r -- "{\"ok\":true,\"changed\":$changed,\"entry\":$REPLY}" | /usr/bin/jq -c .
+  elif [[ $changed == true ]]; then
+    print -r -- "listed under ${${sec:u}/READONLY/READ ONLY}: $p"
+  else
+    print -r -- "already listed under ${${sec:u}/READONLY/READ ONLY}: $p"
+  fi
+}
+
+lg_remove() {  # PATH
+  local i changed=false
+  local -a hit
+  lg_arg "$1" remove
+  local p=$REPLY key=$lg_key resolved=
+  link_nodes=()
+  ! normalize "$p" literal || resolved=$REPLY
+  lg_lock
+  lg_read
+  lg_classify
+  for (( i = 1; i <= $#lg_lines; i++ )); do
+    ! lg_same $i "$key" "$resolved" || hit+=($i)
+  done
+  if (( $#hit )); then
+    lg_drop $hit
+    lg_commit
+    changed=true
+  fi
+  ag_unlock
+  if (( lg_json )); then print -r -- "{\"ok\":true,\"changed\":$changed}"
+  elif [[ $changed == true ]]; then print -r -- "removed: $p"
+  else print -r -- "not listed: $p"
+  fi
+}
+
+lg_project() {  # on|off
+  local i line lead cr changed=false state_word=false
+  local -a hit
+  integer active=0
+  lg_lock
+  lg_read
+  lg_classify
+  for (( i = 1; i <= $#lg_lines; i++ )); do
+    case $lg_kind[i] in
+      (project) (( active++ )); [[ $1 == on ]] || hit+=($i) ;;
+      (project-off) [[ $1 == on && $#hit == 0 ]] && hit=($i) ;;
+    esac
+  done
+  if [[ $1 == on ]]; then
+    if (( active )); then
+      :
+    elif (( $#hit )); then
+      line=$lg_lines[hit[1]] cr=
+      [[ $line != *$'\r' ]] || cr=$'\r'
+      lead=${line%%[^[:space:]]*}
+      lg_lines[hit[1]]="$lead@project$cr"
+      changed=true
+    else
+      lg_find allow
+      if (( lg_head )); then lg_splice $lg_head '@project'; else lg_append allow '@project'; fi
+      changed=true
+    fi
+    state_word=true
+  else
+    for i in $hit; do
+      line=$lg_lines[i] cr=
+      [[ $line != *$'\r' ]] || cr=$'\r'
+      lead=${line%%[^[:space:]]*}
+      lg_lines[i]="$lead# @project$cr"
+      changed=true
+    done
+  fi
+  [[ $changed == false ]] || lg_commit
+  ag_unlock
+  if (( lg_json )); then print -r -- "{\"ok\":true,\"changed\":$changed,\"project\":$state_word}"
+  else print -r -- "@project is $1"
+  fi
+}
+
+lg_main() {
+  local a
+  local -a args
+  for a; do if [[ $a == --json ]]; then lg_json=1; else args+=("$a"); fi; done
+  case ${args[1]:-} in
+    ('') lg_list ;;
+    (add) (( $#args == 3 )) && [[ $args[2] == (allow|readonly|deny) && -n $args[3] ]] || lg_usage; lg_add "$args[2]" "$args[3]" ;;
+    (remove) (( $#args == 2 )) && [[ -n $args[2] ]] || lg_usage; lg_remove "$args[2]" ;;
+    (project) (( $#args == 2 )) && [[ $args[2] == (on|off) ]] || lg_usage; lg_project "$args[2]" ;;
+    (*) lg_usage ;;
+  esac
+}
 
 # Pi's commands take their own arguments (profiles/pi/commands). They clear the
 # caller's startup and preload variables first (ag_pi_clean_env in the Pi harness,
@@ -387,10 +889,29 @@ if [[ ${1:-} == cloud-login ]]; then
   cl_show
   exit 0
 fi
+if [[ ${1:-} == list ]]; then
+  shift
+  list="$home/Agent Guard/Guard List.txt"
+  source "$release/guard-list.zsh" || die 'cannot load guard-list.zsh'
+  lg_main "$@"
+  exit 0
+fi
 if [[ ${1:-} == update ]]; then
   shift
   update "$@"
   exit
+fi
+if [[ ${1:-} == status ]]; then
+  shift
+  status "$@"
+  exit
+fi
+# detect.zsh also runs alone from the app's bundle; here it gets the resolved home.
+if [[ ${1:-} == detect ]]; then
+  (( $# == 1 )) || [[ $# == 2 && $2 == --json ]] || usage
+  [[ -f $release/detect.zsh ]] || die_code=missing-file die "$release/detect.zsh is missing; reinstall Agent Guard"
+  shift
+  exec /bin/zsh -f "$release/detect.zsh" --home "$home" "$@"
 fi
 (( $# == 1 )) || [[ $# == 2 && $1 == (doctor|diagnose) && $2 == --json ]] ||
   usage

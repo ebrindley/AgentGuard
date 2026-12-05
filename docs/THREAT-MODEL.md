@@ -233,8 +233,11 @@ launcher's offer when the Agent Guard app opens OpenCode (DESIGN.md section 15,
 D21) lets Agent Guard itself replace `OpenCode.app` outside the profile. This is
 a second unconfined maintenance route, with one entry. Repository fact:
 `engine/launch` reaches it only in `gui` mode for the OpenCode harness and only
-when its `sandbox-exec` probe exited 0, after the operator accepted a dialog;
-`update-check off` suppresses it. Inputs: the update
+when its `sandbox-exec` probe exited 0, after the operator accepted a dialog
+or, when the native app sets `AGENT_GUARD_APP_AUTO_UPDATE=1` for an operator who
+turned on automatic updates in it, without one (DESIGN.md section 6, The app
+protocol); `update-check off` suppresses it. A guarded session gains nothing by
+setting the variable: `gui` mode refuses inside the guard. Inputs: the update
 service's JSON reply, of which the version, an archive address that must start
 with `https://opencode.ai/` and a SHA-256 are used, and the archive, which
 `ditto` unpacks into a private folder inside the app's parent folder. Checks
