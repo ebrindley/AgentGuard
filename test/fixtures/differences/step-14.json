@@ -1,0 +1,10 @@
+{
+  "step": 14,
+  "reason": "Add the Google Cloud and Azure CLI folders, ~/.pypirc and ~/.password-store to the credential set OpenCode sessions can neither read nor write. The operator can turn the Google Cloud and Azure logins back on with agent-guard cloud-login (DESIGN.md section 3, Credentials).",
+  "inserts": [
+    {
+      "after": "(deny network-outbound (subpath (h \"/.config/git/credentials\")))\n",
+      "insert": "(deny file-read* file-write* (subpath (h \"/.config/gcloud\")))\n(deny network-outbound (subpath (h \"/.config/gcloud\")))\n(deny file-read* file-write* (subpath (h \"/.azure\")))\n(deny network-outbound (subpath (h \"/.azure\")))\n(deny file-read* file-write* (subpath (h \"/.pypirc\")))\n(deny network-outbound (subpath (h \"/.pypirc\")))\n(deny file-read* file-write* (subpath (h \"/.password-store\")))\n(deny network-outbound (subpath (h \"/.password-store\")))\n"
+    }
+  ]
+}

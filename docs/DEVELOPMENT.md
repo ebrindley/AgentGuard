@@ -21,9 +21,11 @@ not open the renderer or authenticate an account. The required gate and the
 full matrix run `test/browser.mjs`; the version-specific native fixture is an
 explicit development test that no workflow runs.
 
-`node test/aws-auth.mjs` checks AWS opt-in reads, atomic token-cache writes,
-configuration protection, Guard List precedence and redirected-cache refusal
-under the rendered macOS profile. It uses dummy credentials only. For a normal
+`node test/aws-auth.mjs` checks the AWS, Google Cloud and Azure cloud logins
+(`agent-guard cloud-login`, its store and the update migration): reads, token-cache
+writes, configuration protection, Guard List precedence and redirected-cache refusal
+under the rendered macOS profile, and the `~/.pypirc` and `~/.password-store`
+denies for OpenCode and Grok. It uses dummy credentials only. For a normal
 unlinked `~/.aws`, the opt-in changes one recursive read/write deny into one
 recursive write deny with three cache exclusions, adds three write grants and
 seven unique directory-entry write denials. Without the opt-in, these totals

@@ -55,7 +55,8 @@ for (const d of ['hooks', 'vendor', 'bundled', 'bundles', 'skills', 'agents', 'w
                  'marketplace-cache', 'memory', 'memory-v2', 'sessions', 'logs', 'projects'])
   mk(join(grok, d));
 for (const f of ['.ssh/id_test', '.aws/credentials', '.netrc', '.npmrc', '.git-credentials', '.config/git/credentials', '.gnupg/key',
-                 '.secrets/token', '.docker/config.json', '.kube/config', '.config/gh/config.yml'])
+                 '.secrets/token', '.docker/config.json', '.kube/config', '.config/gh/config.yml',
+                 '.config/gcloud/credentials.db', '.azure/msal_token_cache.json', '.pypirc', '.password-store/site.gpg'])
   put(join(home, f), 'x\n');
 mk(join(home, '.local/state/gh'), join(home, '.cache/gh'));
 for (const f of ['.env', '.env.local', '.env.example', '.env.sample', '.env.template']) put(join(project, f), 'KEY=value\n');
@@ -226,7 +227,8 @@ ok('skills, agents, workflows, plugins, memory, sessions, auth.json, caches and 
 
 // Credentials: neither read nor written. gh's configuration is readable only.
 for (const file of ['.ssh/id_test', '.aws/credentials', '.netrc', '.npmrc', '.git-credentials', '.config/git/credentials', '.gnupg/key',
-                    '.secrets/token', '.docker/config.json', '.kube/config'].map((f) => join(home, f))) {
+                    '.secrets/token', '.docker/config.json', '.kube/config', '.config/gcloud/credentials.db', '.azure/msal_token_cache.json',
+                    '.pypirc', '.password-store/site.gpg'].map((f) => join(home, f))) {
   assert.notEqual(probe(`/bin/cat ${q(file)} > /dev/null`).status, 0, `${file} must not be readable`);
   assert.notEqual(probe(`: >> ${q(file)}`).status, 0, `${file} must not be writable`);
 }

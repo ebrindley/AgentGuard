@@ -17,6 +17,8 @@ const CONFIG = /\/\.cc-safety-net(\/|$)/
 const ENV_FILE = /\/\.env($|\.)/i
 const ENV_TEMPLATE = /\/\.env\.(example|sample|template)$/i
 const tilde = p => p === HOME || p.startsWith(HOME + "/") ? "~" + p.slice(HOME.length) : p
+// The cloud login that unblocks a credential path (agent-guard cloud-login).
+const CLOUD_LOGINS = { "~/.aws": "aws", "~/.config/gcloud": "gcloud", "~/.azure": "azure" }
 // cc-safety-net's denial text reaches the agent under Agent Guard's name. The Rule
 // line keeps cc-safety-net's rule ID.
 const renamed = text => text.replace(/^BLOCKED by CC Safety Net/, "Blocked by Agent Guard").replaceAll("CC Safety Net", "Agent Guard")
@@ -339,7 +341,10 @@ async function guard(input) {
   const fixedProtection = p => {
     if (!Array.isArray(rules?.credentials)) return null
     const root = rules.credentials.find(r => under(p, r))
-    if (root) return `${tilde(root)} is a credential path`
+    if (root) {
+      const login = CLOUD_LOGINS[tilde(root)]
+      return `${tilde(root)} is a credential path${login ? `; the login can be turned on with \`agent-guard cloud-login ${login} on\`` : ""}`
+    }
     if (ENV_FILE.test(p) && !ENV_TEMPLATE.test(p)) return ".env files are blocked, except .env.example, .env.sample and .env.template"
     return null
   }
