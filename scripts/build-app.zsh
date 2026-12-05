@@ -142,10 +142,17 @@ incoming="$dist/.Agent Guard.app.incoming"
 /bin/rm -rf -- "$incoming"
 /usr/bin/ditto "$app" "$incoming" || { /bin/rm -rf -- "$incoming"; die "cannot copy the app into $dist"; }
 /usr/bin/codesign --verify --strict "$incoming" || { /bin/rm -rf -- "$incoming"; die "the copied app fails codesign --verify --strict"; }
-# The old app is renamed aside, the verified one moved in, and only then is the
-# old one deleted. If the move fails the old one goes back.
+# The old app is renamed aside, the verified one moved in, and the old one is
+# deleted only after that succeeds. A backup left by an interrupted run is never
+# deleted before then: if it left no app at --out, it is put back first.
 previous="$dist/.Agent Guard.app.previous"
-/bin/rm -rf -- "$previous"
+if [[ -e $previous || -L $previous ]]; then
+  if [[ ! -e $final && ! -L $final ]]; then
+    /bin/mv "$previous" "$final" || { /bin/rm -rf -- "$incoming"; die "cannot restore the app an interrupted build left at $previous"; }
+  else
+    previous="$previous.$$"
+  fi
+fi
 if [[ -e $final || -L $final ]]; then
   /bin/mv "$final" "$previous" || { /bin/rm -rf -- "$incoming"; die "cannot move the old app aside"; }
 fi
@@ -154,6 +161,7 @@ if ! /bin/mv "$incoming" "$final"; then
   [[ ! -e $previous ]] || /bin/mv "$previous" "$final" || die "cannot move the app into place, and the old app is at $previous"
   die "cannot move the app into place"
 fi
-/bin/rm -rf -- "$previous"
+# Published. The old app and any backup from an interrupted run can go.
+for old in "$dist"/.Agent\ Guard.app.previous*(N); do /bin/rm -rf -- "$old"; done
 
 print -r -- "$final"

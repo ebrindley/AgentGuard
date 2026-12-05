@@ -107,19 +107,20 @@ public struct OpenDetector: Sendable, Equatable {
         return opencode.app == nil && opencode.cli != nil ? .cli : .desktopApp
     }
 
-    /// The OpenCode processes this launch may stop: new ones, in Agent Guard's
-    /// own session or descended from its launcher. One that was open before the
-    /// launch, or that the user opened meanwhile from the Dock, is never ours.
+    /// The OpenCode processes this launch may stop: new ones that descend from
+    /// the launcher's PID through the parent chain, or that were already seen to
+    /// (`owned`, matched by PID and start time, for after the launcher has exited
+    /// and its children have been reparented). A shared session proves nothing.
+    /// One that was open before the launch, or that the user opened meanwhile
+    /// from the Dock, is never ours.
     public func ours(
-        in current: [OpenCodeProcess], appSession: Int32?, launcher: Int32?,
-        sessionOf: (Int32) -> Int32? = ProcessQuery.session(of:),
+        in current: [OpenCodeProcess], launcher: Int32?, owned: [OpenCodeProcess] = [],
         descends: (Int32, Int32) -> Bool = { ProcessQuery.descends($0, from: $1) }
     ) -> [OpenCodeProcess] {
         guard snapshot != nil else { return [] }
         return newProcesses(in: current).filter { process in
-            if let appSession, sessionOf(process.pid) == appSession { return true }
             if let launcher, descends(process.pid, launcher) { return true }
-            return false
+            return owned.contains { $0.pid == process.pid && $0.started == process.started }
         }
     }
 }
@@ -179,6 +180,15 @@ public enum ProjectsStep: Sendable, Equatable {
 public struct ProjectsPlan: Sendable, Equatable {
     public var steps: [ProjectsStep] = []
     public var notes: [String] = []
+    /// True when the change was refused (the new folder is listed under DENY or
+    /// READ ONLY): nothing is changed and the old grant and preference stay.
+    public var refused = false
+}
+
+/// What running a plan did, in words for the user.
+public struct ProjectsOutcome: Sendable, Equatable {
+    public var notes: [String]
+    public var refused: Bool
 }
 
 public enum ProjectsFolder {
@@ -256,7 +266,12 @@ public enum ProjectsFolder {
                 plan.notes.append("Choose your projects folder first.")
                 return plan
             }
-            if startAllowing(folder, list, into: &plan) { plan.steps.append(.project(false)) }
+            if startAllowing(folder, list, into: &plan) {
+                plan.steps.append(.project(false))
+            } else {
+                plan.steps = []
+                plan.refused = true
+            }
         case .neither:
             break
         }
@@ -271,8 +286,12 @@ public enum ProjectsFolder {
         if let old, normalized(old) == normalized(new) { return plan }
         switch scope(of: list, folder: old) {
         case .everything:
-            // The new grant comes first, so a failure never leaves the user with neither.
-            startAllowing(new, list, into: &plan)
+            // The new grant comes first. If it is refused, the old grant stays.
+            guard startAllowing(new, list, into: &plan) else {
+                plan.steps = []
+                plan.refused = true
+                return plan
+            }
             if let old { stopAllowing(old, list, into: &plan) }
         case .onlyOpened:
             if let old { stopAllowing(old, list, into: &plan) }
@@ -286,7 +305,7 @@ public enum ProjectsFolder {
 
 extension EngineClient {
     /// Runs `plan` and returns what to tell the user.
-    func perform(_ plan: ProjectsPlan) async throws -> [String] {
+    func perform(_ plan: ProjectsPlan) async throws -> ProjectsOutcome {
         for step in plan.steps {
             switch step {
             case .remove(let path): try await remove(path: path)
@@ -294,16 +313,16 @@ extension EngineClient {
             case .project(let on): try await setProject(on)
             }
         }
-        return plan.notes
+        return ProjectsOutcome(notes: plan.notes, refused: plan.refused)
     }
 
     /// Reads the list, then applies a Projects choice. See `ProjectsFolder.planScope`.
-    public func applyProjectsScope(_ scope: ProjectsScope, folder: String?) async throws -> [String] {
+    public func applyProjectsScope(_ scope: ProjectsScope, folder: String?) async throws -> ProjectsOutcome {
         try await perform(ProjectsFolder.planScope(scope, folder: folder, list: try await list()))
     }
 
     /// Reads the list, then moves the projects folder's grant. See `ProjectsFolder.planMove`.
-    public func moveProjectsFolder(from old: String?, to new: String) async throws -> [String] {
+    public func moveProjectsFolder(from old: String?, to new: String) async throws -> ProjectsOutcome {
         try await perform(ProjectsFolder.planMove(from: old, to: new, list: try await list()))
     }
 }

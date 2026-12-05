@@ -209,6 +209,7 @@ extension AppController {
             mode: mode, openingAt: startedAt, launchedAt: startedAt,
             snapshot: Set(OpenCodeProcesses.current().map(\.pid)))
         launchDetector = detector
+        ownedOpenCode = []
         let watcher = BlockWatcher(url: paths.eventsLog) { Notifier.shared.postBlocked() }
         blockWatcher = watcher
         diagnostics = LauncherDiagnostics()
@@ -273,8 +274,9 @@ extension AppController {
             snapshot: launchDetector.snapshot)
         var showingStill = false
         while !Task.isCancelled {
-            let verdict = detector.verdict(
-                now: Date(), launcherRunning: child.isRunning, current: OpenCodeProcesses.current())
+            let current = OpenCodeProcesses.current()
+            claim(current, launcher: child)
+            let verdict = detector.verdict(now: Date(), launcherRunning: child.isRunning, current: current)
             switch verdict {
             case .open:
                 if child.isRunning { didOpen() }
@@ -291,6 +293,13 @@ extension AppController {
             }
             try? await Task.sleep(for: .milliseconds(250))
         }
+    }
+
+    /// Remembers the new OpenCode processes that descend from the launcher.
+    private func claim(_ current: [OpenCodeProcess], launcher child: StreamingProcess) {
+        guard let detector = launchDetector, child.isRunning else { return }
+        let mine = detector.ours(in: current, launcher: child.processIdentifier)
+        for process in mine where !ownedOpenCode.contains(process) { ownedOpenCode.append(process) }
     }
 
     private func didOpen() {

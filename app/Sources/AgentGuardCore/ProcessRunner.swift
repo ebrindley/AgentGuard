@@ -72,6 +72,7 @@ public enum ProcessRunner {
         _ executable: URL,
         _ arguments: [String] = [],
         environment: [String: String] = [:],
+        inheritEnvironment: Bool = true,
         timeout: TimeInterval? = 30
     ) async throws -> ProcessResult {
         let box = ProcessBox()
@@ -82,7 +83,9 @@ public enum ProcessRunner {
                 let p = box.process
                 p.executableURL = executable
                 p.arguments = arguments
-                p.environment = ProcessInfo.processInfo.environment.merging(environment) { _, new in new }
+                p.environment = inheritEnvironment
+                    ? ProcessInfo.processInfo.environment.merging(environment) { _, new in new }
+                    : environment
                 p.standardInput = FileHandle.nullDevice
                 let outPipe = Pipe(), errPipe = Pipe()
                 p.standardOutput = outPipe
@@ -178,55 +181,142 @@ public struct LineBuffer: Sendable {
     }
 }
 
-/// Counts plain output lines that have been queued and not yet read, so the
-/// queue has a ceiling without ever evicting a protocol line.
-final class PlainLineBudget: @unchecked Sendable {
+/// The events waiting for the consumer of a `StreamingProcess`, with a hard
+/// ceiling. Plain output lines beyond `plainLimit` waiting are dropped as they
+/// arrive. Protocol lines (`agent-guard-stage:` and `agent-guard-error:`) are
+/// kept up to `protocolLimit` waiting; past that the oldest are dropped, except
+/// the latest error and the latest `opening` stage, which are always kept.
+/// `.exited` is never counted or dropped.
+final class EventQueue: @unchecked Sendable {
     private let lock = NSLock()
-    private let limit: Int
-    private var waiting = 0
+    private var items: [ProcessEvent] = []
+    private var plainWaiting = 0
+    private var protocolWaiting = 0
+    private var finished = false
+    private var waiter: CheckedContinuation<ProcessEvent?, Never>?
+    let plainLimit: Int
+    let protocolLimit: Int
 
-    init(limit: Int) { self.limit = limit }
+    init(plainLimit: Int, protocolLimit: Int) {
+        self.plainLimit = plainLimit
+        self.protocolLimit = protocolLimit
+    }
 
-    static func isProtocol(_ line: String) -> Bool {
+    enum Kind: Equatable { case plain, stage, opening, error }
+
+    static func kind(of line: String) -> Kind {
         let text = line.drop { $0 == " " || $0 == "\t" }
-        return text.hasPrefix(StageParser.stagePrefix) || text.hasPrefix(StageParser.errorPrefix)
+        if text.hasPrefix(StageParser.errorPrefix) { return .error }
+        if text.hasPrefix(StageParser.stagePrefix) {
+            let id = text.dropFirst(StageParser.stagePrefix.count).trimmingCharacters(in: .whitespaces)
+            return id == "opening" ? .opening : .stage
+        }
+        return .plain
     }
 
-    /// True when `line` may be queued.
-    func admit(_ line: String) -> Bool {
-        if Self.isProtocol(line) { return true }
+    private static func line(of event: ProcessEvent) -> String? {
+        switch event {
+        case .stdout(let l), .stderr(let l): return l
+        case .exited: return nil
+        }
+    }
+
+    func push(_ event: ProcessEvent) {
         lock.lock()
-        defer { lock.unlock() }
-        guard waiting < limit else { return false }
-        waiting += 1
-        return true
+        if let line = Self.line(of: event) {
+            let kind = Self.kind(of: line)
+            if kind == .plain {
+                guard plainWaiting < plainLimit else { lock.unlock(); return }
+                plainWaiting += 1
+            } else {
+                if protocolWaiting >= protocolLimit { evictOldestProtocolLine() }
+                protocolWaiting += 1
+            }
+        }
+        items.append(event)
+        deliverLocked()
     }
 
-    func consumed() {
+    func finish() {
         lock.lock()
-        waiting = max(0, waiting - 1)
-        lock.unlock()
+        finished = true
+        if items.isEmpty, let w = waiter {
+            waiter = nil
+            lock.unlock()
+            w.resume(returning: nil)
+        } else {
+            lock.unlock()
+        }
     }
 
-    /// `inner` as seen by the consumer; each plain line it reads frees a place.
-    func stream(over inner: AsyncStream<ProcessEvent>) -> AsyncStream<ProcessEvent> {
-        let reader = IteratorBox(inner.makeAsyncIterator())
-        return AsyncStream(unfolding: { [self] in
-            let event = await reader.next()
-            switch event {
-            case .stdout(let line), .stderr(let line):
-                if !Self.isProtocol(line) { consumed() }
+    func next() async -> ProcessEvent? {
+        await withCheckedContinuation { (continuation: CheckedContinuation<ProcessEvent?, Never>) in
+            lock.lock()
+            if !items.isEmpty {
+                let event = popLocked()
+                lock.unlock()
+                continuation.resume(returning: event)
+            } else if finished {
+                lock.unlock()
+                continuation.resume(returning: nil)
+            } else {
+                waiter = continuation
+                lock.unlock()
+            }
+        }
+    }
+
+    /// Called with the lock held; releases it.
+    private func deliverLocked() {
+        if let w = waiter, !items.isEmpty {
+            waiter = nil
+            let event = popLocked()
+            lock.unlock()
+            w.resume(returning: event)
+        } else {
+            lock.unlock()
+        }
+    }
+
+    private func popLocked() -> ProcessEvent {
+        let event = items.removeFirst()
+        if let line = Self.line(of: event) {
+            if Self.kind(of: line) == .plain { plainWaiting -= 1 } else { protocolWaiting -= 1 }
+        }
+        return event
+    }
+
+    /// Drops the oldest protocol line that is not the latest error or the latest `opening`.
+    private func evictOldestProtocolLine() {
+        var lastError: Int?
+        var lastOpening: Int?
+        for (i, event) in items.enumerated() {
+            guard let line = Self.line(of: event) else { continue }
+            switch Self.kind(of: line) {
+            case .error: lastError = i
+            case .opening: lastOpening = i
             default: break
             }
-            return event
-        })
+        }
+        for (i, event) in items.enumerated() {
+            guard let line = Self.line(of: event), Self.kind(of: line) != .plain, i != lastError, i != lastOpening else { continue }
+            items.remove(at: i)
+            protocolWaiting -= 1
+            return
+        }
     }
-}
 
-final class IteratorBox: @unchecked Sendable {
-    private var iterator: AsyncStream<ProcessEvent>.Iterator
-    init(_ iterator: AsyncStream<ProcessEvent>.Iterator) { self.iterator = iterator }
-    func next() async -> ProcessEvent? { await iterator.next() }
+    /// The queue as an async stream.
+    func stream() -> AsyncStream<ProcessEvent> {
+        AsyncStream(unfolding: { [self] in await next() })
+    }
+
+    // For tests.
+    var counts: (plain: Int, protocolLines: Int) {
+        lock.lock()
+        defer { lock.unlock() }
+        return (plainWaiting, protocolWaiting)
+    }
 }
 
 /// A child whose output is read line by line, for the installer and the
@@ -235,8 +325,11 @@ final class IteratorBox: @unchecked Sendable {
 public final class StreamingProcess: @unchecked Sendable {
     private let box = ProcessBox()
 
-    /// Lines waiting for the consumer; older ones are dropped beyond this.
+    /// Plain lines waiting for the consumer; more are dropped as they arrive.
     public static let queuedLines = 500
+    /// Protocol lines waiting; past this the oldest go, but never the latest
+    /// error or the `opening` stage.
+    public static let queuedProtocolLines = 1000
 
     public init() {}
 
@@ -258,21 +351,15 @@ public final class StreamingProcess: @unchecked Sendable {
         p.standardOutput = outPipe
         p.standardError = errPipe
 
-        // A child that prints without end must not grow the queue. Plain output
-        // lines beyond `queuedLines` waiting are dropped; protocol lines
-        // (`agent-guard-stage:`, `agent-guard-error:`) and `.exited` never are.
-        let (inner, continuation) = AsyncStream<ProcessEvent>.makeStream()
-        let queue = PlainLineBudget(limit: Self.queuedLines)
+        // A child that prints without end must not grow the queue (see EventQueue).
+        let queue = EventQueue(plainLimit: Self.queuedLines, protocolLimit: Self.queuedProtocolLines)
         let readers = DispatchGroup()
         for (pipe, isOut) in [(outPipe, true), (errPipe, false)] {
             readers.enter()
             DispatchQueue.global().async {
                 var lines = LineBuffer()
                 let handle = pipe.fileHandleForReading
-                func emit(_ line: String) {
-                    guard queue.admit(line) else { return }
-                    continuation.yield(isOut ? .stdout(line) : .stderr(line))
-                }
+                func emit(_ line: String) { queue.push(isOut ? .stdout(line) : .stderr(line)) }
                 while true {
                     let chunk = handle.availableData
                     if chunk.isEmpty { break }
@@ -285,8 +372,8 @@ public final class StreamingProcess: @unchecked Sendable {
         p.terminationHandler = { finished in
             DispatchQueue.global().async {
                 _ = readers.wait(timeout: .now() + 1)
-                continuation.yield(.exited(finished.terminationStatus))
-                continuation.finish()
+                queue.push(.exited(finished.terminationStatus))
+                queue.finish()
             }
         }
         do {
@@ -295,10 +382,10 @@ public final class StreamingProcess: @unchecked Sendable {
             // Closing the write ends lets the reader threads finish.
             try? outPipe.fileHandleForWriting.close()
             try? errPipe.fileHandleForWriting.close()
-            continuation.finish()
+            queue.finish()
             throw error
         }
-        return queue.stream(over: inner)
+        return queue.stream()
     }
 
     /// Asks the child to stop (SIGTERM, then SIGKILL after two seconds).

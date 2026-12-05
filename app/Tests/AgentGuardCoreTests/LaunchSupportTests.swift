@@ -87,27 +87,37 @@ private func record(_ d: inout LauncherDiagnostics, _ line: String) { d.record(l
         #expect(d.verdict(now: t0.addingTimeInterval(5), launcherRunning: false, current: []) == .waiting)
     }
 
-    @Test func onlyNewProcessesInOurSessionOrTreeAreOurs() {
+    @Test func onlyNewProcessesDescendedFromOurLauncherAreOurs() {
         let d = OpenDetector(mode: .desktopApp, openingAt: t0, snapshot: [100])
-        let current = [proc(100), proc(200), proc(300), proc(400)]
-        // 100 was open before. 200 is in our session. 300 descends from our launcher (pid 50).
-        // 400 is new but belongs to neither: the user opened it from the Dock.
-        let sessions: [Int32: Int32] = [100: 7, 200: 7, 300: 9, 400: 11]
-        let ours = d.ours(
-            in: current, appSession: 7, launcher: 50,
-            sessionOf: { sessions[$0] }, descends: { pid, ancestor in pid == 300 && ancestor == 50 })
-        #expect(ours.map(\.pid) == [200, 300])
+        // 100 was open before. 200 descends from our launcher (pid 50). 300 is new but
+        // has another parent: the user opened it from the Dock. A shared session proves nothing.
+        let ours = d.ours(in: [proc(100), proc(200), proc(300)], launcher: 50, descends: { pid, ancestor in
+            ancestor == 50 && (pid == 200 || pid == 100)
+        })
+        #expect(ours.map(\.pid) == [200])
     }
 
-    @Test func aPreexistingOpenCodeInOurSessionIsStillNotOurs() {
+    @Test func aProcessSeenToDescendIsStillOursAfterTheLauncherExits() {
         let d = OpenDetector(mode: .desktopApp, openingAt: t0, snapshot: [100])
-        let ours = d.ours(in: [proc(100)], appSession: 7, launcher: 50, sessionOf: { _ in 7 }, descends: { _, _ in true })
+        let seen = proc(200, started: t0.addingTimeInterval(4))
+        let none: (Int32, Int32) -> Bool = { _, _ in false }
+        #expect(d.ours(in: [seen], launcher: nil, owned: [seen], descends: none) == [seen])
+        // A different process that reuses the PID is not the one that was seen.
+        let reused = proc(200, started: t0.addingTimeInterval(900))
+        #expect(d.ours(in: [reused], launcher: nil, owned: [seen], descends: none).isEmpty)
+        #expect(d.ours(in: [proc(300)], launcher: nil, owned: [seen], descends: none).isEmpty)
+    }
+
+    @Test func aPreexistingOpenCodeIsNeverOurs() {
+        let d = OpenDetector(mode: .desktopApp, openingAt: t0, snapshot: [100])
+        let old = proc(100)
+        let ours = d.ours(in: [old], launcher: 50, owned: [old], descends: { _, _ in true })
         #expect(ours.isEmpty)
     }
 
     @Test func withoutASnapshotNothingIsOurs() {
         let d = OpenDetector(mode: .desktopApp, openingAt: t0, snapshot: nil)
-        let ours = d.ours(in: [proc(1, started: t0)], appSession: 7, launcher: 50, sessionOf: { _ in 7 }, descends: { _, _ in true })
+        let ours = d.ours(in: [proc(1, started: t0)], launcher: 50, descends: { _, _ in true })
         #expect(ours.isEmpty)
     }
 
@@ -242,6 +252,7 @@ private func record(_ d: inout LauncherDiagnostics, _ line: String) { d.record(l
             let plan = ProjectsFolder.planScope(.everything, folder: dev, list: list(project: true, [(other, dev)]))
             #expect(plan.steps.isEmpty)
             #expect(plan.notes.count == 1)
+            #expect(plan.refused)
         }
     }
 
@@ -250,6 +261,26 @@ private func record(_ d: inout LauncherDiagnostics, _ line: String) { d.record(l
     @Test func inEverythingModeTheGrantMovesToTheNewFolder() {
         let plan = ProjectsFolder.planMove(from: "/old", to: "/new", list: list(project: false, [(.allow, "/old")]))
         #expect(plan.steps == [.add("/new"), .remove("/old")])
+    }
+
+    @Test func aRefusedNewFolderKeepsTheOldGrantAndIsMarkedRefused() {
+        for other in [ListSection.deny, .readonly] {
+            let plan = ProjectsFolder.planMove(from: "/old", to: "/new", list: list(project: false, [(.allow, "/old"), (other, "/new")]))
+            #expect(plan.refused)
+            #expect(plan.steps.isEmpty)
+            #expect(plan.notes.count == 1 && plan.notes[0].contains("did not allow"))
+        }
+        let fine = ProjectsFolder.planMove(from: "/old", to: "/new", list: list(project: false, [(.allow, "/old")]))
+        #expect(!fine.refused)
+    }
+
+    @Test func theEngineLeavesTheOldGrantWhenTheMoveIsRefused() async throws {
+        let fake = try FakeEngine()
+        defer { fake.remove() }
+        try fake.respond("list", #"{"ok":true,"path":"/p","project":false,"entries":[{"section":"allow","text":"/old","path":"/old","exists":true,"issue":null},{"section":"deny","text":"/new","path":"/new","exists":true,"issue":null}],"overrides":[]}"#)
+        let outcome = try await EngineClient(paths: fake.paths).moveProjectsFolder(from: "/old", to: "/new")
+        #expect(outcome.refused)
+        #expect(fake.calls == ["list"])
     }
 
     @Test func inEverythingModeAnOldFolderAlsoListedElsewhereIsKept() {
@@ -280,8 +311,8 @@ private func record(_ d: inout LauncherDiagnostics, _ line: String) { d.record(l
         try fake.respond("list", #"{"ok":true,"path":"/p","project":false,"entries":[{"section":"allow","text":"/Users/me/Developer","path":"/Users/me/Developer","exists":true,"issue":null}],"overrides":[]}"#)
         try fake.respond("list_remove_/Users/me/Developer", #"{"ok":true,"changed":true}"#)
         try fake.respond("list_project_on", #"{"ok":true,"changed":true,"project":true}"#)
-        let notes = try await EngineClient(paths: fake.paths).applyProjectsScope(.onlyOpened, folder: dev)
-        #expect(notes.isEmpty)
+        let outcome = try await EngineClient(paths: fake.paths).applyProjectsScope(.onlyOpened, folder: dev)
+        #expect(outcome.notes.isEmpty && !outcome.refused)
         #expect(fake.calls == ["list", "list remove /Users/me/Developer", "list project on"])
     }
 
@@ -290,8 +321,8 @@ private func record(_ d: inout LauncherDiagnostics, _ line: String) { d.record(l
         defer { fake.remove() }
         try fake.respond("list", #"{"ok":true,"path":"/p","project":false,"entries":[{"section":"allow","text":"/Users/me/Developer","path":"/Users/me/Developer","exists":true,"issue":null},{"section":"deny","text":"/Users/me/Developer","path":"/Users/me/Developer","exists":true,"issue":null}],"overrides":[]}"#)
         try fake.respond("list_project_on", #"{"ok":true}"#)
-        let notes = try await EngineClient(paths: fake.paths).applyProjectsScope(.onlyOpened, folder: dev)
-        #expect(notes.count == 1)
+        let outcome = try await EngineClient(paths: fake.paths).applyProjectsScope(.onlyOpened, folder: dev)
+        #expect(outcome.notes.count == 1)
         #expect(fake.calls == ["list", "list project on"])
     }
 
@@ -303,6 +334,68 @@ private func record(_ d: inout LauncherDiagnostics, _ line: String) { d.record(l
         try fake.respond("list_remove_/old", #"{"ok":true,"changed":true}"#)
         _ = try await EngineClient(paths: fake.paths).moveProjectsFolder(from: "/old", to: "/new")
         #expect(fake.calls == ["list", "list add allow /new", "list remove /old"])
+    }
+}
+
+@Suite struct EventQueueTests {
+    private func drain(_ queue: EventQueue) async -> [ProcessEvent] {
+        queue.finish()
+        var events: [ProcessEvent] = []
+        while let event = await queue.next() { events.append(event) }
+        return events
+    }
+
+    @Test func protocolLinesHaveAHardCeilingButTheLatestErrorAndOpeningSurvive() async {
+        let queue = EventQueue(plainLimit: 500, protocolLimit: 1000)
+        queue.push(.stdout("agent-guard-stage: opening"))
+        queue.push(.stdout("agent-guard-error: update-failed: first"))
+        for i in 0..<5000 { queue.push(.stdout("agent-guard-stage: s\(i)")) }
+        queue.push(.stderr("agent-guard-error: other: latest"))
+        for i in 0..<3000 { queue.push(.stdout("agent-guard-stage: t\(i)")) }
+        #expect(queue.counts.protocolLines == 1000)
+        queue.push(.exited(0))
+        let events = await drain(queue)
+        let lines = events.compactMap { event -> String? in
+            switch event { case .stdout(let l), .stderr(let l): return l; case .exited: return nil }
+        }
+        #expect(lines.count == 1000)
+        #expect(lines.contains("agent-guard-stage: opening"))
+        #expect(lines.contains("agent-guard-error: other: latest"))
+        // The oldest stage lines went first; the newest are all there, in order.
+        #expect(lines.last == "agent-guard-stage: t2999")
+        #expect(!lines.contains("agent-guard-stage: s0"))
+        #expect(events.last == .exited(0))
+    }
+
+    @Test func plainLinesAreDroppedOnArrivalPastTheirLimit() async {
+        let queue = EventQueue(plainLimit: 10, protocolLimit: 1000)
+        for i in 0..<100 { queue.push(.stdout("plain \(i)")) }
+        queue.push(.stdout("agent-guard-stage: x"))
+        #expect(queue.counts.plain == 10)
+        let events = await drain(queue)
+        #expect(events.count == 11)
+    }
+
+    @Test func aConsumerThatWaitsIsWokenByAPush() async {
+        let queue = EventQueue(plainLimit: 10, protocolLimit: 10)
+        let waiting = Task { await queue.next() }
+        try? await Task.sleep(for: .milliseconds(100))
+        queue.push(.stdout("hello"))
+        #expect(await waiting.value == .stdout("hello"))
+    }
+}
+
+@Suite struct ProcessEnvironmentTests {
+    @Test func aCleanEnvironmentInheritsNothing() async throws {
+        let result = try await ProcessRunner.run(
+            URL(fileURLWithPath: "/usr/bin/env"), environment: ["ONLY": "1"], inheritEnvironment: false)
+        #expect(result.stdout == "ONLY=1\n")
+    }
+
+    @Test func theArchiveToolsGetNoZipinfoVariables() {
+        #expect(SelfUpdate.archiveToolEnvironment["ZIPINFO"] == nil)
+        #expect(SelfUpdate.archiveToolEnvironment["ZIPINFOOPT"] == nil)
+        #expect(SelfUpdate.archiveToolEnvironment.keys.sorted() == ["LC_ALL", "PATH"])
     }
 }
 

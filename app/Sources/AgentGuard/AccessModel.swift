@@ -104,13 +104,19 @@ final class AccessModel {
     /// the notice asks for the folder when it is unknown. "Everything" needs it.
     func select(_ choice: ProjectsScope) async {
         var folder = projectsFolder
+        var picked: String?
         if choice == .everything, folder == nil {
-            guard let picked = await pickProjectsFolder() else { return }
-            remember(picked)
-            folder = picked
+            guard let chosen = await pickProjectsFolder() else { return }
+            picked = chosen
+            folder = chosen
         }
-        let chosen = folder
-        await performReporting { try await self.engine.applyProjectsScope(choice, folder: chosen) }
+        let target = folder
+        let newlyPicked = picked
+        await performReporting {
+            let outcome = try await self.engine.applyProjectsScope(choice, folder: target)
+            if let newlyPicked, !outcome.refused { self.remember(newlyPicked) }
+            return outcome.notes
+        }
     }
 
     /// Changing the folder moves its grant with it.
@@ -118,9 +124,10 @@ final class AccessModel {
         guard let picked = await pickProjectsFolder() else { return }
         let old = projectsFolder
         await performReporting {
-            let notes = try await self.engine.moveProjectsFolder(from: old, to: picked)
-            self.remember(picked)
-            return notes
+            let outcome = try await self.engine.moveProjectsFolder(from: old, to: picked)
+            // A refused change keeps the old grant and the old preference.
+            if !outcome.refused { self.remember(picked) }
+            return outcome.notes
         }
     }
 

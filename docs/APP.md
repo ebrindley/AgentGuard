@@ -42,14 +42,18 @@ lists those PIDs before it starts the launcher, because the engine starts the
 OpenCode binary directly, outside Launch Services, so the app's launch date is
 not available. A PID that was listed before is not counted unless its process
 start time is after the launch began. The processes the app may stop are the new
-ones in its own session or descended from its launcher. A CLI
+ones that descend from its launcher's PID through the parent chain (one seen to
+descend is remembered by PID and start time, for after the launcher exits). A
+shared session proves nothing. A CLI
 or V2 launch, which has no app, is open once the launcher has kept running two
 seconds after `opening`. With neither after 60 seconds the splash says "OpenCode is
 still starting" with the launcher's last output under "Show Details" and keeps
 waiting; it never says protected. A launcher that exits with a non-zero status
 after OpenCode opened, and that the app did not ask to stop, is shown as an error
 with its output. The app keeps the launcher's last 200 lines and its last
-`agent-guard-error` line only.
+`agent-guard-error` line only. Output waiting to be read is capped at 500 plain
+lines (more are dropped as they arrive) and 1,000 protocol lines (the oldest stage
+lines go first; the latest error and the `opening` stage are always kept).
 
 - An engine that cannot answer `status --json` (installed by the AppleScript
   applet), or has no version, is a legacy install. The splash shows "Updating Agent
@@ -93,9 +97,12 @@ open" still turns `@project` on and asks for the folder in a note. Changing the
 projects folder moves its grant: in Everything the old folder leaves ALLOW and the
 new one joins it; in Only the project I open neither is left under ALLOW.
 OpenCode Desktop also remembers the folders you opened before
-(`agent-guard app-projects`). Those are writable only while "Only the project I
-open" is on; with "Everything in my projects folder", only that folder's ALLOW
-entry applies. The window says so.
+(`agent-guard app-projects`). Whether those are writable follows the actual
+`@project` flag in the list, not the selected mode: with `@project` on they are
+writable, whatever else is listed; with it off they are not. The window says which
+applies now. If granting a new projects folder is refused (it is listed under DENY
+or READ ONLY), the old grant and the remembered folder stay, and the refusal is
+shown.
 If the latest reload failed, a banner says the list may be out of date, even while
 the last list is shown. The window reloads when the Guard List changes on disk.
 Changes apply the next time OpenCode opens; while OpenCode is open, "Quit and
@@ -143,7 +150,8 @@ changes nothing.
   is extracted, `zipinfo -t` reads the ZIP's central directory and the update is
   refused past 600 MB uncompressed or 20,000 entries; `ditto` then expands it into
   a scratch folder that is watched against the same caps, in case the directory
-  understates the contents. It then checks, in order: the SHA-256 matches; the archive holds
+  understates the contents. Both tools run with an empty environment apart from
+  `PATH` and `LC_ALL`, so `ZIPINFO` and `ZIPINFOOPT` cannot change them. It then checks, in order: the SHA-256 matches; the archive holds
   `Agent Guard.app`; the app's bundle ID is `io.github.ebrindley.agentguard` and
   its version is the release's and newer than the running one (so an older signed
   release cannot be replayed); and its code signature, checked with `SecStaticCode`
@@ -188,7 +196,8 @@ Dock drops) and `Contents/Resources/engine/` (`install.sh`,
 `codesign --verify --strict`. The app is assembled in a scratch folder and copied
 into `--out` only after it is signed and verified. An existing app there is
 renamed aside, the new one moved in, and the old one deleted last; if the move
-fails the old one goes back. `install.sh` and the archive come from one `release.sh` run
+fails the old one goes back. A backup left by an interrupted run is restored first
+if it left no app at `--out`, and is deleted only after the new app is published. `install.sh` and the archive come from one `release.sh` run
 and must not be changed afterwards: `install.sh` embeds the archive's digest.
 
 Tests: `cd app && swift test`. The package has a library, `AgentGuardCore` (engine

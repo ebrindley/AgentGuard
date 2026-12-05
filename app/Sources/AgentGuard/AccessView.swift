@@ -48,7 +48,9 @@ struct AccessView: View {
                     } header: {
                         Text("Projects")
                     } footer: {
-                        Text("OpenCode Desktop also remembers folders you have opened before (agent-guard app-projects). They can be changed only while \"Only the project I open\" is on. With \"Everything in my projects folder\", only that folder's entry applies.")
+                        Text(list.project
+                            ? "OpenCode Desktop also remembers folders you have opened before (agent-guard app-projects). While @project is on, as it is now, they are writable, whatever else is listed."
+                            : "OpenCode Desktop also remembers folders you have opened before (agent-guard app-projects). They are not writable while @project is off, as it is now.")
                     }
                     Section {
                         if list.entries.isEmpty {

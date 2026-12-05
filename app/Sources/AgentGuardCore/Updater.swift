@@ -182,10 +182,15 @@ public enum SelfUpdate {
         return (entries, bytes)
     }
 
+    /// The environment for the archive tools: nothing inherited, so ZIPINFO,
+    /// ZIPINFOOPT and the like cannot change what they print or do.
+    static let archiveToolEnvironment = ["PATH": "/usr/bin:/bin", "LC_ALL": "C"]
+
     /// Reads the ZIP's central directory (nothing is extracted) and refuses an
     /// archive whose entry count or uncompressed size is over `limits`.
     static func preflight(_ archive: URL, limits: ExtractionLimits) async throws {
-        let result = try await ProcessRunner.run(URL(fileURLWithPath: "/usr/bin/zipinfo"), ["-t", archive.path], timeout: 30)
+        let result = try await ProcessRunner.run(URL(fileURLWithPath: "/usr/bin/zipinfo"), ["-t", archive.path],
+            environment: archiveToolEnvironment, inheritEnvironment: false, timeout: 30)
         guard result.status == 0, let summary = parseZipSummary(result.stdout) else {
             throw Failure.badArchive("its contents could not be read")
         }
@@ -203,7 +208,8 @@ public enum SelfUpdate {
         let ok = try await withThrowingTaskGroup(of: Bool.self) { group in
             group.addTask {
                 let result = try await ProcessRunner.run(
-                    URL(fileURLWithPath: "/usr/bin/ditto"), ["-x", "-k", archive.path, directory.path], timeout: 300)
+                    URL(fileURLWithPath: "/usr/bin/ditto"), ["-x", "-k", archive.path, directory.path],
+                    environment: archiveToolEnvironment, inheritEnvironment: false, timeout: 300)
                 return result.status == 0
             }
             group.addTask {

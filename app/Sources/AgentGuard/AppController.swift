@@ -36,6 +36,9 @@ final class AppController {
     /// The OpenCode processes that existed before the current launch, and how to
     /// tell this launch's from them. Nil until a launch has started.
     @ObservationIgnored var launchDetector: OpenDetector?
+    /// New OpenCode processes seen to descend from the launcher, kept for after
+    /// the launcher exits and they are reparented.
+    @ObservationIgnored var ownedOpenCode: [OpenCodeProcess] = []
     @ObservationIgnored var diagnostics = LauncherDiagnostics()
     @ObservationIgnored var reopening = false
     @ObservationIgnored var lastProjects: [String] = []
@@ -225,7 +228,7 @@ final class AppController {
         let apps = NSRunningApplication.runningApplications(withBundleIdentifier: AppPaths.openCodeBundleID)
         let current = apps.map { OpenCodeProcess(pid: $0.processIdentifier, started: ProcessQuery.startTime(of: $0.processIdentifier)) }
         let mine = Set(detector.ours(
-            in: current, appSession: ProcessQuery.session(of: getpid()), launcher: launcher?.processIdentifier).map(\.pid))
+            in: current, launcher: launcher?.processIdentifier, owned: ownedOpenCode).map(\.pid))
         return apps.filter { mine.contains($0.processIdentifier) }
     }
 
