@@ -45,6 +45,63 @@ The sandbox covers the agent and its child processes. Network access remains
 unrestricted, and permitted project files can still be changed or deleted.
 Review changes before executing them outside the guard.
 
+## Status, update check and detection
+
+These commands only read. Each takes
+`--json`, which prints one compact JSON object on stdout; without it they print
+a short summary. They are what the Agent Guard app reads.
+
+```sh
+agent-guard status [--json]
+agent-guard update --check [--json]
+agent-guard detect [--json]
+```
+
+`status` shows the installed version, tag and release, the installed harnesses,
+whether startup update checks are on, the Guard List path, whether the Agent
+Guard app is installed, where the OpenCode CLI and desktop app are with their
+versions and whether the app is running, and the cloud logins (`aws`, `gcloud`
+and `azure`, each `on` or `off`; off when `state/cloud-logins.json` is missing).
+It makes no network request and never runs OpenCode, because the command may
+sit in a folder a session can write. The CLI's version is read from files: the
+app's `Info.plist` for the app's bundled CLI, the `package.json` above an npm
+install's executable, or the version folder of a Homebrew `Cellar` path. It is
+`null` for any other install, such as the opencode.ai installer's binary. The
+`tag` is `null` when the stamp's tag is not a release tag, as in a checkout.
+
+`update --check --json` prints `status` (`available`, `current` or `failed`),
+the installed tag and the latest tag, which is `null` when the lookup failed or
+the installed tag is not comparable (the installed tag is then `null` too when it
+is not a release tag). A failed lookup still exits 0. Without
+`--json` the output and exit status are unchanged.
+
+`detect` lists what a first setup needs to know: the existing project folders
+among `~/Developer`, `~/Projects`, `~/dev`, `~/code`, `~/src`, `~/repos`,
+and `~/github` with the number of repositories one or two levels below each
+(links are not followed, `node_modules` and the contents of hidden folders are
+skipped, and the scan stops after 20,000 folders; `~/Documents/GitHub` is not
+checked, because looking there prompts for access to Documents, but you can
+choose it by hand), the folder with the most repositories, which
+credential folders exist (the built-in list the guard keeps agents out of, plus
+`~/.pypirc` and `~/.password-store`), and for `~/.aws`, `~/.config/gcloud` and
+`~/.azure` whether the folder exists and whether OpenCode uses that provider.
+OpenCode uses a provider when `opencode.json` or `opencode.jsonc` in
+`~/.config/opencode` names `amazon-bedrock`, `google-vertex`,
+`google-vertex-anthropic` or `azure` as a provider or in `model` or
+`small_model`, or when `~/.local/share/opencode/auth.json` has that provider.
+`detect` reads provider names only, never keys or other values. It reads at
+most 1 MiB of a file, and a file that is not exactly one complete JSON document
+(comments and trailing commas allowed) counts as not using the provider. It
+looks for the CLI only in absolute `PATH` entries.
+
+With `--json`, `status` and `detect` report a failure as
+`{"ok":false,"error":"...","code":"..."}` on stdout and exit 1; a usage error
+exits 2.
+
+`engine/detect.zsh` also runs before any install, as
+`/bin/zsh -f detect.zsh [--home DIR] --json`, with `$HOME` when `--home` is
+absent. The installed `agent-guard detect` runs it with the account's home.
+
 ## OpenCode versions
 
 Stable 2026.11.19.2 targets OpenCode 1.18.33 and newer V1 releases,
@@ -473,6 +530,22 @@ a `failed:` line with the reason and an `agent-guard-stage:` line; when the
 launch had not yet rewritten the log, a header ending `refused before launch`
 comes first, and the earlier content stays above it. The full list of
 essential folders is in [the security policy](../SECURITY.md#opencode-1).
+
+When OpenCode refuses a path because of a DENY or READ ONLY entry, or because the
+path is not under ALLOW, the message names the Guard List. When the native Agent
+Guard app is installed in `~/Applications` (not the older AppleScript app), it
+also ends with "To allow it, open Agent Guard and choose Access." The hint is
+left off for a path under a fixed protection, such as credential paths, `.env`
+files and Agent Guard's own files, which Access cannot unblock. The plugin
+checks for the app once per session. The message is advice; the agent has no way
+to change the list.
+
+A shell command whose output contains `Operation not permitted` gets one added
+note: Agent Guard's sandbox may have blocked the path, the agent should not retry
+with workarounds, and the user can allow a folder in the app (Access) or in the
+Guard List, or run the command in a terminal outside Agent Guard. The phrase also
+appears in output the sandbox did not cause, so the note says "may". Allowing a
+folder takes effect at the next launch.
 
 OpenCode's required data, cache and temporary folders remain writable without
 list entries. Build tools that use other home folders, such as `~/.cargo` or

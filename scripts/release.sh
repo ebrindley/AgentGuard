@@ -34,6 +34,7 @@ files=(
   engine/account.zsh
   engine/lookup.zsh
   engine/guard-list.zsh
+  engine/detect.zsh
   engine/agent-guard
   engine/updates.zsh
   engine/profile.sb

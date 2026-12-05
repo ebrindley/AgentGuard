@@ -909,7 +909,7 @@ ag_new_rid() {
 # P4: the release folder, in the runtime layout, then renamed into releases/<rid>.
 ag_assemble() {
   local r="$ag_stage/release" t=$ag_tree p="$ag_tree/profiles/opencode" f
-  local -a zsh_files=(launch account.zsh lookup.zsh guard-list.zsh updates.zsh install.sh uninstall.sh bin/opencode bin/opencode-gui bin/agent-guard
+  local -a zsh_files=(launch account.zsh lookup.zsh updates.zsh detect.zsh guard-list.zsh install.sh uninstall.sh bin/opencode bin/opencode-gui bin/agent-guard
                       profiles/opencode/harness.zsh profiles/opencode/hooks.zsh profiles/opencode/runtime.zsh)
   /bin/rm -rf -- "$r"
   /bin/mkdir -p -- "$r/bin" "$r/profiles/opencode/check-config/opencode/plugins" "$engine/releases" || return 1
@@ -918,7 +918,7 @@ ag_assemble() {
   print -r -- "$ag_commit" > "$r/COMMIT" && print -r -- "$ag_rid_new" > "$r/RELEASE" || return 1
   /bin/cp -- "$p/opencode" "$p/opencode-gui" "$t/engine/agent-guard" "$r/bin/" || return 1
   /bin/cp -R -- "$t/engine/vendor" "$r/vendor" || return 1
-  /bin/cp -- "$t/engine/peers.zsh" "$t/engine/peer-runtime.sb" "$r/" || return 1
+  /bin/cp -- "$t/engine/peers.zsh" "$t/engine/peer-runtime.sb" "$t/engine/detect.zsh" "$r/" || return 1
   # The peer commands read Grok's launch arguments whether or not the Grok harness is installed.
   /bin/mkdir -p -- "$r/profiles/grok" && /bin/cp -- "$t/profiles/grok/args.zsh" "$r/profiles/grok/" || return 1
   /bin/cp -R -- "$t/engine/peers" "$r/peers" || return 1
