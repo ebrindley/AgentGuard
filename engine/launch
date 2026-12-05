@@ -663,39 +663,98 @@ integer agents=1
 if [[ ${AGENT_GUARD_SSH_AGENT:-} == allow ]]; then agents=0; fi
 typeset -aU credential_targets
 typeset -a credential_rules
-if [[ $harness == opencode && ${AGENT_GUARD_AWS_AUTH:-} == allow ]]; then
-  # Only token caches are writable. Keep their directory entries fixed so a
-  # session cannot redirect a later launch's grants through a planted link.
-  aws_root=${${:-$home/.aws}:A}
-  [[ $aws_root == "$home"/* ]] || fail 'AWS authentication requires ~/.aws to resolve inside the account home'
-  typeset -aU aws_roots=("$home/.aws" "$aws_root") aws_pins
-  for suffix in sso/cache login/cache cli/cache; do
-    cache="$aws_root/$suffix"
-    [[ ${cache:A} == "$cache" ]] || fail "AWS authentication cache must not contain symlinks: $cache"
-    writable+=("$cache")
+# Cloud logins (docs/DESIGN.md section 3, Credentials), OpenCode only. A provider
+# is on when `agent-guard cloud-login ID on` stored it in state/cloud-logins.json,
+# or, for AWS, when AGENT_GUARD_AWS_AUTH=allow is set outside the guard. An on
+# provider's folder is readable and write-locked except the folders and files its
+# row names, the token caches and logs its tool must write; the targets of linked
+# configuration files are write-locked too. Each granted folder's entry and its
+# ancestors are pinned, so a session cannot redirect a later launch's grants
+# through a planted link. Grok and Pi never read the store.
+typeset -a cloud_ids=(aws gcloud azure) cloud_on cloud_off cloud_wfiles
+typeset -A cloud_state=(aws off gcloud off azure off)
+typeset -A cloud_label=(aws AWS gcloud 'Google Cloud' azure Azure)
+typeset -A cloud_rel=(aws .aws gcloud .config/gcloud azure .azure)
+typeset -A cloud_folders=(
+  aws 'sso/cache login/cache cli/cache'
+  gcloud 'logs'
+  azure 'logs commands telemetry')
+typeset -A cloud_files=(
+  aws ''
+  gcloud 'access_tokens.db access_tokens.db-journal access_tokens.db-wal access_tokens.db-shm credentials.db credentials.db-journal credentials.db-wal credentials.db-shm'
+  azure 'msal_token_cache.json msal_token_cache.json.lockfile msal_token_cache.bin msal_token_cache.bin.lockfile az.sess az.json commandIndex.json extensionIndex.json helpIndex.json extensionHelpIndex.json extensionCommandTree.json versionCheck.json cloudEndpoints.json')
+typeset -A cloud_config=(
+  aws 'config credentials'
+  gcloud 'configurations properties active_config config_sentinel application_default_credentials.json legacy_credentials'
+  azure 'config clouds.config azureProfile.json service_principal_entries.json service_principal_entries.bin cliextensions msal_http_cache.bin')
+# Set in the session of an on provider. Azure CLI loads msal_http_cache.bin with
+# pickle, so the file stays write-locked and the cache is switched off instead.
+typeset -A cloud_env=(azure AZURE_CORE_USE_MSAL_HTTP_CACHE=false)
+if [[ $harness == opencode ]]; then
+  cloud_store="$engine/state/cloud-logins.json"
+  if [[ -e $cloud_store || -L $cloud_store ]]; then
+    if [[ -f $cloud_store && ! -L $cloud_store ]] &&
+       cloud_read=$(/usr/bin/jq -r 'if type == "object" then [.aws, .gcloud, .azure][] | if . == "on" then "on" else "off" end else error("not an object") end' "$cloud_store" 2>/dev/null) &&
+       cloud_ids_read=(${(f)cloud_read}) && (( $#cloud_ids_read == 3 )); then
+      for (( i = 1; i <= 3; i++ )); do cloud_state[$cloud_ids[i]]=$cloud_ids_read[i]; done
+    else
+      note "ignored, cannot read $cloud_store; every cloud login is off"
+    fi
+  fi
+  [[ ${AGENT_GUARD_AWS_AUTH:-} != allow ]] || cloud_state[aws]=on
+fi
+for id in $cloud_ids; do
+  [[ $harness == opencode ]] || break
+  if [[ $cloud_state[$id] != on ]]; then cloud_off+=("$id"); continue; fi
+  cloud_on+=("$id")
+  rel=$cloud_rel[$id]
+  credential_paths=("${(@)credential_paths:#$home/$rel}")
+  for name in ${=cloud_config[$id]}; do protected+=("$home/$rel/$name"); done
+  cloud_root=${${:-$home/$rel}:A}
+  [[ $cloud_root == "$home"/* ]] || fail "$cloud_label[$id] authentication requires ~/$rel to resolve inside the account home"
+  if [[ ! -d $cloud_root ]]; then
+    note "$cloud_label[$id] login is on, but ~/$rel does not exist; nothing is allowed"
+    continue
+  fi
+  typeset -aU cloud_roots=("$home/$rel" "$cloud_root") cloud_pins
+  cloud_pins=()
+  for name in ${=cloud_folders[$id]}; do
+    folder="$cloud_root/$name"
+    [[ ${folder:A} == "$folder" ]] || fail "$cloud_label[$id] authentication cache must not contain symlinks: $folder"
+    writable+=("$folder")
   done
-  for root in $aws_roots; do
+  for name in ${=cloud_files[$id]}; do
+    file="$cloud_root/$name"
+    if [[ -L $file ]]; then note "$cloud_label[$id] login: not writable, it is a link: $file"; continue; fi
+    cloud_wfiles+=("$file")
+  done
+  for root in $cloud_roots; do
     sbpl "$root"
-    aws_rule="(deny file-write* (require-all (subpath $REPLY) (require-not (require-any"
-    for suffix in sso/cache login/cache cli/cache; do
-      sbpl "$root/$suffix"
-      aws_rule+=" (subpath $REPLY)"
+    cloud_rule="(deny file-write* (require-all (subpath $REPLY) (require-not (require-any"
+    for name in ${=cloud_folders[$id]}; do
+      sbpl "$root/$name"
+      cloud_rule+=" (subpath $REPLY)"
+      p="$root/$name"
+      while [[ $p != "$home" && $p != / ]]; do cloud_pins+=("$p"); p=${p:h}; done
     done
-    credential_rules+=("$aws_rule))))")
-    for suffix in sso/cache login/cache cli/cache; do
-      p="$root/$suffix"
-      while [[ $p != "$home" && $p != / ]]; do
-        aws_pins+=("$p")
-        p=${p:h}
-      done
+    for name in ${=cloud_files[$id]}; do
+      [[ ! -L $cloud_root/$name ]] || continue
+      sbpl "$root/$name"
+      cloud_rule+=" (literal $REPLY)"
     done
+    credential_rules+=("$cloud_rule))))")
+    p=$root
+    while [[ $p != "$home" && $p != / ]]; do cloud_pins+=("$p"); p=${p:h}; done
   done
-  for p in $aws_pins; do
+  for p in $cloud_pins; do
     sbpl "$p"
     credential_rules+=("(deny file-write* (literal $REPLY))")
   done
-  note 'AWS profile authentication enabled: credentials readable, token caches writable, configuration locked'
-fi
+  cloud_via=
+  [[ $id == aws && ${AGENT_GUARD_AWS_AUTH:-} == allow ]] && cloud_via=" (AGENT_GUARD_AWS_AUTH=allow)"
+  [[ -z ${cloud_env[$id]:-} ]] || export $cloud_env[$id]
+  note "$cloud_label[$id] login is on$cloud_via: credentials readable, token caches and logs writable, configuration locked"
+done
 for p in $credential_paths; do credential_targets+=("$p" "${p:A}"); done
 for q in $credential_targets; do
   if [[ $q == "$home"/* ]]; then sbpl "${q#$home}"; REPLY="(h $REPLY)"; else sbpl "$q"; fi
@@ -843,7 +902,9 @@ else
   record "always writable for $title itself: ${(j:, :)writable}, /private/tmp, per-user temp and cache"
   record "write-protected for $title: ${(j:, :)protected_paths}"
 fi
-record "unreadable and unwritable for $title: ${(j:, :)credential_paths}, .env files"
+cloud_hint=
+(( $#cloud_off )) && cloud_hint="; the cloud logins that are off (${(j:, :)cloud_off}) can be turned on with: agent-guard cloud-login <id> on"
+record "unreadable and unwritable for $title: ${(j:, :)credential_paths}, .env files$cloud_hint"
 if (( agents )); then record "SSH and GPG agents unreachable for $title"; else record "SSH and GPG agents reachable for $title (AGENT_GUARD_SSH_AGENT=allow)"; fi
 if (( git_hooks )); then
   record "write-protected for $title: Git hooks in every .git folder${hooks_dirs:+ and the active hooks folder ${(j:, :)hooks_dirs}}"
@@ -865,7 +926,13 @@ path_rules() {
     if [[ $p == "$home"/* ]]; then print -r -- "$indent(subpath (h $REPLY))"; else sbpl "$p"; print -r -- "$indent(subpath $REPLY)"; fi
   done
 }
-profile=${profile/';;@WRITABLE@'/$(path_rules '  ' $writable $skill_roots $config_roots)}
+# Files a cloud login grants are named, never matched by pattern.
+file_rules() {
+  local p indent=$1
+  shift
+  for p in "$@"; do sbpl_path "$p"; print -r -- "$indent(literal $REPLY)"; done
+}
+profile=${profile/';;@WRITABLE@'/$(path_rules '  ' $writable $skill_roots $config_roots; file_rules '  ' $cloud_wfiles)}
 profile=${profile/';;@WRITABLE_GUI@'/$(path_rules '    ' $writable_gui)}
 skill_content() {
   local p
@@ -913,7 +980,7 @@ if [[ $harness == opencode ]]; then
   /usr/bin/jq -n --argjson allow "$(jarr $allow)" --argjson readonly "$(jarr $user_readonly)" \
     --argjson deny "$(jarr $deny)" --argjson protected "$(jarr $protected_targets)" \
     --argjson skills "$(jarr $skill_roots)" --argjson configs "$(jarr $skill_configs)" \
-    --argjson writable "$(jarr $writable $darwin_cache $config_roots)" \
+    --argjson writable "$(jarr $writable $darwin_cache $config_roots $cloud_wfiles)" \
     --argjson pins "$(jarr $pinned $state_pins $skill_pins)" --argjson projects "$(jarr $projects)" \
     --argjson credentials "$(jarr $credential_targets)" \
     --arg checker "$session/checker" --arg preparationStatus "$preparation_status" \

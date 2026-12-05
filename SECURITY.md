@@ -410,12 +410,14 @@ behind linked ancestors. These changes follow the 0.2.0 prerelease.
   DESIGN.md decision D13.
 - **Reads are broad unless denied.** Without DENY entries the agent can read
   every file the account can read except the credential paths, which it can
-  neither read nor write: `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.git-credentials`,
-  `~/.config/git/credentials`, `~/.netrc`, `~/.npmrc`, `~/.secrets`,
+  neither read nor write: `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.config/gcloud`,
+  `~/.azure`, `~/.git-credentials`, `~/.config/git/credentials`, `~/.netrc`,
+  `~/.npmrc`, `~/.pypirc`, `~/.password-store`, `~/.secrets`,
   `~/.docker/config.json`, `~/.kube/config`, and `.env` files other than
-  `.env.example`, `.env.sample` and `.env.template`. The explicit
-  `AGENT_GUARD_AWS_AUTH=allow` exception is described under
-  [AWS profile authentication](#aws-profile-authentication). Add DENY entries to the Guard
+  `.env.example`, `.env.sample` and `.env.template`. For OpenCode only, the
+  operator can turn the AWS, Google Cloud and Azure folders back on with
+  `agent-guard cloud-login`, described under
+  [Cloud logins](#cloud-logins). Add DENY entries to the Guard
   List for anything else it must not read. A DENY or READ ONLY entry that is or contains a
   folder OpenCode needs (`/`, home, `~/Library`, `~/.config`, `~/.local`,
   `~/.cache`, `/usr`, `/bin`, `/sbin`, `/System`, `/Library`, `/private`, `/dev`,
@@ -436,9 +438,9 @@ Pi and OMP use the adopted project profile and cc-safety-net shell checker.
   commands, not file tools such as `read`, `edit` and `write`, or other tools.
   Seatbelt denies reads of `.env` and `.env.*`, including example, sample and
   template files. This project-wide rule covers reads. Writes follow the normal
-  project and protected-path rules. The profile denies reads of `~/.aws/config`
-  and `~/.aws/credentials` and writes throughout `~/.aws`. The AWS profile
-  opt-in applies only to OpenCode. A file tool can
+  project and protected-path rules. By default the profile denies reads and
+  writes of `~/.aws`, `~/.config/gcloud` and `~/.azure`. The cloud logins apply
+  only to OpenCode. A file tool can
   still read a secret kept in another name, such as `secrets.json` or a `.pem`
   file in the project.
 - **The checker does not check every Git spelling.** Agent Guard's Git rules and
@@ -586,16 +588,39 @@ Pi's checker that should not happen, a destructive command cc-safety-net
 misses while Seatbelt still holds, an install, update, migration or
 uninstall failure, and the limitations above. When unsure, use the advisory form.
 
-## AWS profile authentication
+## Cloud logins
 
-OpenCode's optional `AGENT_GUARD_AWS_AUTH=allow` replaces the `~/.aws`
-read/write deny with readable credentials and write-protected configuration.
-The default socket-connection denial under `~/.aws` is also removed by the
-opt-in. Only `sso/cache`, `login/cache` and `cli/cache` become writable. Their directory
-entries and ancestors remain fixed; redirected caches refuse launch. Explicit
-Guard List restrictions still win. This lets a session use AWS credentials
-with all their permissions, not only inference permissions. The default is
-unchanged. See [AWS profile sign-in](docs/USAGE.md#configure-opencode).
+OpenCode sessions cannot read or write `~/.aws`, `~/.config/gcloud` or `~/.azure`
+by default. `agent-guard cloud-login <aws|gcloud|azure> on` turns one of them on
+for every later OpenCode launch (`off` turns it back off; `agent-guard cloud-login`
+lists the three). Only OpenCode reads the setting. Grok blocks all three whatever it says. Pi and OMP
+do not read it either: their profile denies reads and writes of `~/.config/gcloud`, writes to `~/.aws`
+and reads of only `~/.aws/config` and `~/.aws/credentials`, so the AWS SSO token cache stays readable.
+It does not deny `~/.azure`, `~/.pypirc` or `~/.password-store`.
+`AGENT_GUARD_AWS_AUTH=allow` still turns AWS on for a single launch.
+
+A login that is on makes the folder readable and write-protects its
+configuration. Only the token caches and logs the tool must write become
+writable: `sso/cache`, `login/cache` and `cli/cache` for AWS; `logs` and the
+token databases for Google Cloud; the MSAL token cache, its lock file, the
+command, log and telemetry folders and a few index files for Azure. Azure's MSAL HTTP
+cache is loaded with pickle, so it stays write-locked and an Azure login turns it off in
+the session with `AZURE_CORE_USE_MSAL_HTTP_CACHE=false`. The
+socket-connection denial under `~/.aws` is also removed for AWS. The folders'
+directory entries and ancestors stay fixed, and a redirected cache folder
+refuses the launch. Explicit Guard List restrictions still win.
+
+A session with a login on can use those credentials with all their
+permissions, not only inference permissions. Google Cloud's `credentials.db`
+must stay writable because gcloud changes its permissions each time it opens
+it, so a session can also rewrite the stored credential definitions, including an
+executable-sourced one that runs later outside the guard when
+`GOOGLE_EXTERNAL_ACCOUNT_ALLOW_EXECUTABLES=1` is set. Leave the Google Cloud login off if you
+use executable credential sources. Files
+granted by name are not pinned against a replacement link, so a link a session
+plants at one of those names is followed the next time the tool runs outside
+the guard. The default is off. See
+[Cloud logins](docs/USAGE.md#cloud-logins).
 
 ## Peer CLI execution
 

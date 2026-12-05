@@ -17,7 +17,7 @@ protected_paths=("$home/.local/bin/grok"
                  "$home/.grok"/{config,sandbox,requirements,managed_config}.toml
                  "$home/.config/gh")
 protected=($protected_paths)
-credential_paths=("$home"/{.ssh,.gnupg,.aws,.git-credentials,.netrc,.npmrc,.secrets,.docker/config.json,.kube/config,.config/git/credentials})
+credential_paths=("$home"/{.ssh,.gnupg,.aws,.git-credentials,.netrc,.npmrc,.secrets,.docker/config.json,.kube/config,.config/git/credentials,.config/gcloud,.azure,.pypirc,.password-store})
 credential_fragment=credentials.sb
 git_hooks=1
 env_unset=(SSH_AUTH_SOCK GPG_AGENT_INFO)

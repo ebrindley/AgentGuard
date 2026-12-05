@@ -1,5 +1,5 @@
 #!/bin/zsh -f
-# usage: agent-guard doctor|diagnose [--json]|version|status [--json]|detect [--json]|update [--check [--json]|--to TAG] [--no-prompt] [--restore-edit-permissions] [--approval-preference auto|host]|update-check [on|off]|uninstall|bind [OPTIONS]|wrapper add|remove|list|app-projects [remove PATH]|list [add allow|readonly|deny PATH|remove PATH|project on|off] [--json]
+# usage: agent-guard doctor|diagnose [--json]|version|status [--json]|detect [--json]|update [--check [--json]|--to TAG] [--no-prompt] [--restore-edit-permissions] [--approval-preference auto|host]|update-check [on|off]|cloud-login [aws|gcloud|azure on|off] [--json]|uninstall|bind [OPTIONS]|wrapper add|remove|list|app-projects [remove PATH]|list [add allow|readonly|deny PATH|remove PATH|project on|off] [--json]
 emulate -L zsh
 setopt no_unset pipe_fail extended_glob
 
@@ -28,6 +28,7 @@ typeset -a cmds=(
   $'detect [--json]\tList project folders, credential folders, cloud logins and where OpenCode is'
   $'update [--check [--json]|--to TAG] [--no-prompt] [--restore-edit-permissions] [--approval-preference auto|host]\tInstall the latest stable release (--check only checks; --to TAG installs that tag)'
   $'update-check [on|off]\tShow or change startup update checks'
+  $'cloud-login [aws|gcloud|azure on|off] [--json]\tShow or change the cloud logins OpenCode sessions can use'
   $'uninstall\tRemove the guard; retain ~/Agent Guard'
   $'bind [OPTIONS]\tRecord the Pi, OMP and Node executables the Pi launcher runs'
   $'wrapper add|remove|list\tInstall, remove or list custom Pi wrappers'
@@ -823,6 +824,69 @@ if [[ ${1:-} == update-check ]]; then
   fi
   ag_unlock
   print -r -- "Startup update checks: $2"
+  exit 0
+fi
+# The cloud logins OpenCode sessions may use (docs/DESIGN.md section 3, Credentials):
+# state/cloud-logins.json, an object with the keys aws, gcloud and azure, each "on"
+# or "off", which the OpenCode launcher reads at every launch. A missing file or key
+# is off. Only this command and the installer's migration write it, outside any session.
+if [[ ${1:-} == cloud-login ]]; then
+  shift
+  typeset -a pos lines
+  typeset -A st
+  typeset store="$engine/state/cloud-logins.json" a out tmp
+  integer json=0 changed=0
+  for a in "$@"; do if [[ $a == --json ]]; then json=1; else pos+=("$a"); fi; done
+  (( $#pos == 0 || $#pos == 2 )) || usage
+  (( $#pos == 0 )) || [[ $pos[1] == (aws|gcloud|azure) && $pos[2] == (on|off) ]] || usage
+  cl_fail() {
+    if (( json )); then /usr/bin/jq -cn --arg c "$1" --arg e "$2" '{ok: false, error: $e, code: $c}'; else print -ru2 -- "agent-guard: $2"; fi
+    exit 1
+  }
+  cl_quiet() { if (( json )); then "$@" 2>/dev/null; else "$@"; fi }
+  # An unreadable or malformed file reads as all off, as in the launcher.
+  cl_read() {
+    st=(aws off gcloud off azure off)
+    [[ -f $store && ! -L $store ]] || return 0
+    out=$(/usr/bin/jq -r 'if type == "object" then [.aws, .gcloud, .azure][] | if . == "on" then "on" else "off" end else empty end' "$store" 2>/dev/null) || return 0
+    lines=("${(@f)out}")
+    (( $#lines == 3 )) && st=(aws $lines[1] gcloud $lines[2] azure $lines[3])
+    return 0
+  }
+  cl_show() {
+    if (( json )); then
+      /usr/bin/jq -cn --arg a $st[aws] --arg g $st[gcloud] --arg z $st[azure] --argjson c $changed \
+        '{ok: true, changed: ($c == 1), cloudLogins: {aws: $a, gcloud: $g, azure: $z}}'
+    elif (( $#pos == 0 )); then
+      print -r -- "aws: $st[aws]"$'\n'"gcloud: $st[gcloud]"$'\n'"azure: $st[azure]"
+    else
+      print -r -- "Cloud login $pos[1]: $pos[2]. It takes effect at the next OpenCode launch."
+    fi
+  }
+  if (( $#pos == 0 )); then
+    cl_read
+    cl_show
+    exit 0
+  fi
+  # load_installer exits on failure; this load reports through cl_fail instead.
+  cl_load() { source "$release/install.sh" --lib && ag_init }
+  cl_quiet cl_load || cl_fail installer-unavailable "cannot load $release/install.sh"
+  cl_quiet ag_probe || { (( json )) && cl_fail not-allowed 'run this from Terminal, outside any guard or sandbox'; exit 1 }
+  cl_quiet ag_lock || { (( json )) && cl_fail install-running 'another Agent Guard install or update is running'; exit 1 }
+  if [[ -L $store || ( -e $store && ! -f $store ) ]]; then ag_unlock; cl_fail store-invalid "$store is not a regular file"; fi
+  cl_read
+  if [[ $st[$pos[1]] != $pos[2] ]]; then
+    st[$pos[1]]=$pos[2]
+    changed=1
+    tmp=$(/usr/bin/mktemp "$store.XXXXXX") || { ag_unlock; cl_fail write-failed "cannot create $store"; }
+    if ! { /usr/bin/jq -cn --arg a $st[aws] --arg g $st[gcloud] --arg z $st[azure] '{aws: $a, gcloud: $g, azure: $z}' > "$tmp" && /bin/mv -f -- "$tmp" "$store"; }; then
+      /bin/rm -f -- "$tmp"
+      ag_unlock
+      cl_fail write-failed "cannot write $store"
+    fi
+  fi
+  ag_unlock
+  cl_show
   exit 0
 fi
 if [[ ${1:-} == list ]]; then

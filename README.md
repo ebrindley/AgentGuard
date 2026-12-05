@@ -127,6 +127,7 @@ Run these commands from Terminal outside an agent session:
 | `agent-guard update` | Install the latest stable release |
 | `agent-guard update --check` | Check for a newer stable release without installing |
 | `agent-guard update-check [on\|off]` | Show or change startup update checks |
+| `agent-guard cloud-login [aws\|gcloud\|azure on\|off]` | Show or change which cloud CLI sign-ins OpenCode sessions can use |
 | `agent-guard app-projects [remove PATH]` | List or forget the folders `@project` grants OpenCode Desktop |
 | `agent-guard list [add allow\|readonly\|deny PATH\|remove PATH\|project on\|off] [--json]` | Show or edit the Guard List |
 | `agent-guard uninstall` | Remove the guard; retain `~/Agent Guard` |

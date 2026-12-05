@@ -156,7 +156,7 @@ exit 0
   const fromTemplate = profile([], { text: template }).stdout;
   assert.equal(fromTemplate, profile([], { text: template.replace(/^# @project$/m, '') }).stdout);
   console.log('ok   the template lists @project commented out');
-  assert.match(logText(), /^unreadable and unwritable for OpenCode: .*\.ssh.*, \.env files$/m);
+  assert.match(logText(), /^unreadable and unwritable for OpenCode: .*\.ssh.*, \.env files(; .*)?$/m);
   console.log('ok   the OpenCode launch log records the credential paths');
 
   // A heading may carry a # suffix like a - or : one; it does not start a path line.

@@ -572,32 +572,67 @@ list entries. Build tools that use other home folders, such as `~/.cargo` or
 above a READ ONLY or DENY entry, cannot be renamed or removed.
 
 DENY entries can break tools that need the denied files. OpenCode sessions
-cannot read or write the credential paths (`~/.ssh`, `~/.gnupg`, `~/.aws` and the
-others SECURITY.md lists) or `.env` files other than `.env.example`, `.env.sample`
+cannot read or write the credential paths (`~/.ssh`, `~/.gnupg`, `~/.aws`,
+`~/.config/gcloud`, `~/.azure` and the others SECURITY.md lists) or `.env` files other than `.env.example`, `.env.sample`
 and `.env.template`, and run without `SSH_AUTH_SOCK` and without access to
 ssh-agent or gpg-agent, so Git over SSH fails inside them; use HTTPS remotes, or
 set `AGENT_GUARD_SSH_AGENT=allow` outside the guard before starting OpenCode.
 
-AWS profiles and SSO are opt-in. Start a terminal session with
-`AGENT_GUARD_AWS_AUTH=allow opencode`. For Desktop, run
+### Cloud logins
+
+AWS, Google Cloud and Azure CLI sign-ins are off by default. Turn one on for
+OpenCode with:
+
+```
+agent-guard cloud-login aws on
+agent-guard cloud-login gcloud on
+agent-guard cloud-login azure off
+agent-guard cloud-login
+```
+
+The last form lists the three settings; `--json` prints one JSON object. The
+setting is kept in `state/cloud-logins.json` in the engine folder and is read at
+each OpenCode launch, so it applies to the next launch, including Desktop. Grok
+blocks all three folders whatever the setting is. Pi and OMP do not read it; their
+profile denies `~/.config/gcloud`, writes to `~/.aws` and reads of `~/.aws/config` and
+`~/.aws/credentials` only (the SSO token cache stays readable), and leaves `~/.azure`
+unrestricted.
+
+`AGENT_GUARD_AWS_AUTH=allow opencode` still turns AWS on for that launch. For
+Desktop, run
 `AGENT_GUARD_AWS_AUTH=allow "$HOME/Library/Application Support/AgentGuard/bin/opencode-gui"`
-from Terminal. Set the choice before launch; a setting inside OpenCode or its
-shell does not change the active profile.
+from Terminal. Desktop opened from the app does not read `AGENT_GUARD_*` or
+`CC_SAFETY_NET_*` settings from shell startup files such as `~/.zshenv`.
 
-Desktop opened from the app does not read `AGENT_GUARD_*` or `CC_SAFETY_NET_*`
-settings from shell startup files such as `~/.zshenv`. To use one in Desktop,
-start `opencode-gui` from Terminal with it set, as in the AWS command above.
+A login that is on permits reads under `~/.aws`, `~/.config/gcloud` or `~/.azure`
+and writes only to what the tool must write to stay signed in: for AWS the
+`sso/cache`, `login/cache` and `cli/cache` folders; for Google Cloud `logs` and
+the `credentials.db` and `access_tokens.db` databases with their SQLite sidecar
+files; for Azure the MSAL token cache and its lock file, the
+session files, the command index files and the `commands`, `logs` and
+`telemetry` folders. Configuration and credential files stay write-protected,
+including their resolved symlink targets, so commands such as `gcloud config set`
+and `az configure` fail inside a session. Folder entries cannot be replaced;
+symlinks within a granted folder's path are refused. Each root must resolve
+inside your account home, and a login whose folder does not exist grants nothing.
+Azure's MSAL HTTP cache stays read-only, and an Azure login sets
+`AZURE_CORE_USE_MSAL_HTTP_CACHE=false` in the session, because Azure CLI loads that
+file with pickle. Guard List READ ONLY and DENY entries still take precedence.
+Complete initial sign-in outside the guard.
 
-This permits reads under `~/.aws` and writes only under `sso/cache`,
-`login/cache` and `cli/cache`. Configuration and credential files remain
-write-protected, including their resolved symlink targets. Cache directory
-entries cannot be replaced; symlinks within a cache's root path are refused.
-The AWS root must resolve inside your account home. Guard List READ ONLY and
-DENY entries still take precedence. Relocated AWS cache folders receive no
-automatic grant. Complete initial AWS CLI/SSO setup outside the guard.
-The session can use the selected AWS credentials with their full account
-permissions, so use an appropriately scoped inference profile. API keys and
-credentials already supplied through the environment do not need this opt-in.
+The first update that installs this feature on an existing installation turns Google
+Cloud and Azure on when `~/.config/gcloud` and `~/.azure` exist and the launcher would accept them, so sessions that
+used them keep working. A folder that resolves outside your home, or whose `logs`,
+`commands` or `telemetry` folder is a link, stays off and the install output says so.
+AWS stays off, and a fresh install changes nothing.
+
+The session can use the selected credentials with their full account
+permissions, so use an appropriately scoped account. With the Google Cloud login on, a
+session can also rewrite the credential definitions stored in `credentials.db`, including
+an executable-sourced one that runs outside the guard when
+`GOOGLE_EXTERNAL_ACCOUNT_ALLOW_EXECUTABLES=1` is set; leave the login off if you use
+executable credential sources. API keys and credentials
+already supplied through the environment do not need a login switch.
 
 OpenCode sessions cannot write Git hooks, other than Git's `*.sample` files, in
 any repository. The active hooks folder of a selected project is also protected
@@ -891,8 +926,9 @@ memory, plugins and sessions as usual. These stay write-protected:
 `/model`, therefore applies to that session only; change `config.toml` outside the
 guard. A folder-trust answer is saved.
 
-`~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.git-credentials`, `~/.config/git/credentials`,
-`~/.netrc`, `~/.npmrc`, `~/.secrets`, `~/.docker/config.json`, `~/.kube/config` and
+`~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.config/gcloud`, `~/.azure`, `~/.git-credentials`,
+`~/.config/git/credentials`, `~/.netrc`, `~/.npmrc`, `~/.pypirc`, `~/.password-store`,
+`~/.secrets`, `~/.docker/config.json`, `~/.kube/config` and
 `.env` files (but not `.env.example`, `.env.sample` or `.env.template`) can be neither
 read nor written. The keychain stays usable, so a session can use the accounts
 `gh` and `git` hold. Sessions run without `SSH_AUTH_SOCK` and with npm's user

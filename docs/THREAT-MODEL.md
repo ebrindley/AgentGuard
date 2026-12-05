@@ -166,13 +166,29 @@ version gates do not defend the cache and `.npmrc` limitation.
 **Secrets the harness itself holds.** Provider tokens the harness needs are
 outside the guard's reach by design.
 
-**Opt-in AWS inference credentials.** With `AGENT_GUARD_AWS_AUTH=allow` set
-outside OpenCode before launch, the named `~/.aws` read deny is relaxed so
-Bedrock's profile and SSO credential chain can run. The default stays denied.
-This is an operator-selected relaxation of named-credential confidentiality:
-the session can read and use those credentials with their full permissions.
-Configuration writes remain denied and only the three token-cache subtrees
-are writable; their directory entries are pinned against redirection.
+**Opt-in cloud logins.** For OpenCode only, `agent-guard cloud-login <aws|gcloud|azure> on`
+(stored in `state/cloud-logins.json`, written under the installer lock) relaxes the
+named read deny for `~/.aws`, `~/.config/gcloud` or `~/.azure` at each later launch so the
+tool's credential chain can run; `AGENT_GUARD_AWS_AUTH=allow` does the same for AWS
+for one launch. The default is off, and no other harness reads the setting: Grok keeps all three denied, and the Pi and OMP
+profile denies `~/.config/gcloud`, writes to `~/.aws` and reads of `~/.aws/config` and `~/.aws/credentials` only (the SSO token cache stays readable), and not `~/.azure`. This is an
+operator-selected relaxation of named-credential confidentiality: the session can
+read and use those credentials with their full permissions. Configuration writes
+stay denied and only the token caches, logs and databases the tool must write are
+writable; granted folders and their ancestors are pinned against redirection.
+The Azure MSAL HTTP cache is loaded with pickle, so it stays write-locked and the login
+sets `AZURE_CORE_USE_MSAL_HTTP_CACHE=false` in the session. Accepted risks: Google Cloud's
+`credentials.db` must be writable (gcloud changes its permissions each time it opens the
+store), so a session can rewrite stored credential definitions, including an
+executable-sourced one that runs later outside the guard when
+`GOOGLE_EXTERNAL_ACCOUNT_ALLOW_EXECUTABLES=1` is set, and the operator who uses executable
+credential sources leaves the gcloud login off; files granted by name are not pinned, so a link planted at one of
+those names is followed by the next unguarded run of the tool. The first update
+that adds the feature turns Google Cloud and Azure on when their folders exist and the launcher
+would accept them, to keep sessions that used them working; AWS stays off. Totals: named credential
+folders OpenCode sessions cannot read go from 8 to 12 (adding `~/.config/gcloud`,
+`~/.azure`, `~/.pypirc`, `~/.password-store`), and the opt-in logins go from 1 to 3
+(AWS only before), each off unless the operator or the one-time migration turns it on.
 
 **OpenCode inside a sandbox Agent Guard did not create.** The terminal launcher
 steps aside there (DESIGN.md section 15, D10): it runs OpenCode under the existing

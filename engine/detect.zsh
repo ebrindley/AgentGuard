@@ -17,7 +17,7 @@ ag_detect_setup() {
   ag_detect_cli_search=(/opt/homebrew/bin/opencode /usr/local/bin/opencode "$home/.opencode/bin/opencode")
   ag_detect_app_paths=(/Applications/OpenCode.app "$home/Applications/OpenCode.app")
   ag_detect_app_bundle_id=ai.opencode.desktop
-  ag_detect_credentials=("$home"/{.ssh,.gnupg,.aws,.git-credentials,.netrc,.npmrc,.secrets,.docker/config.json,.kube/config,.config/git/credentials,.pypirc,.password-store})
+  ag_detect_credentials=("$home"/{.ssh,.gnupg,.aws,.git-credentials,.netrc,.npmrc,.secrets,.docker/config.json,.kube/config,.config/git/credentials,.config/gcloud,.azure,.pypirc,.password-store})
   ag_detect_guard_engines=("$home/Library/Application Support/AgentGuard" "$home/Library/Application Support/OpenCodeGuard")
 }
 

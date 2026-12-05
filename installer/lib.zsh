@@ -1154,6 +1154,64 @@ undo_rulejson() {
   ag_jnl rulejson undone
 }
 
+# Releases before the cloud login switches left ~/.config/gcloud and ~/.azure
+# readable in OpenCode sessions, so an update from one turns those two logins on
+# when the folders exist and no store exists yet; AWS was blocked and stays off.
+# A fresh install writes nothing. The stamp's cloud_logins field marks the
+# releases that have the switches, so a later update never repeats this. The step
+# runs in migrations too, since their transaction writes the stamp; a login the
+# launcher would refuse stays off and the output says why.
+# cloud_login_usable REL FOLDER...: status 0 when the launcher would accept a login
+# whose folder is ~/REL with these writable folders: the folder resolves inside the
+# account home and no writable folder is reached through a link. Otherwise REPLY
+# says why. Twin: the cloud login table in engine/launch; change both together.
+cloud_login_usable() {
+  local root=${${:-$home/$1}:A} name folder
+  shift
+  [[ $root == "${home:A}"/* ]] || { REPLY="~/${root#${home:A}/} resolves outside the account home"; return 1 }
+  for name in "$@"; do
+    folder=$root/$name
+    [[ ${folder:A} == $folder ]] || { REPLY="$folder is or is reached through a link"; return 1 }
+  done
+  return 0
+}
+do_cloud_logins() {
+  local file="$state/cloud-logins.json" new="$ag_tstage/cloud-logins.json" g=off z=off
+  ag_jlast cloud-logins
+  [[ $REPLY == (done|undone) ]] && return 0
+  if [[ -z $REPLY ]]; then
+    [[ -e $file || -L $file ]] && return 0
+    [[ -f $stamp ]] && /usr/bin/jq -e '(.cloud_logins // false) | not' "$stamp" >/dev/null 2>&1 || return 0
+    if [[ -d $home/.config/gcloud ]]; then
+      if cloud_login_usable .config/gcloud logs; then g=on; else ag_say "Google Cloud login left off: $REPLY. Turn it on with: agent-guard cloud-login gcloud on"; fi
+    fi
+    if [[ -d $home/.azure ]]; then
+      if cloud_login_usable .azure logs commands telemetry; then z=on; else ag_say "Azure login left off: $REPLY. Turn it on with: agent-guard cloud-login azure on"; fi
+    fi
+    [[ $g == on || $z == on ]] || return 0
+    ag_backup cloud-logins && ag_jnl cloud-logins begun "gcloud=$g azure=$z" || return 1
+  fi
+  ag_jfind cloud-logins begun || return 1
+  ag_jval gcloud; g=$REPLY
+  ag_jfind cloud-logins begun; ag_jval azure; z=$REPLY
+  /usr/bin/jq -cn --arg g "$g" --arg z "$z" '{aws: "off", gcloud: $g, azure: $z}' > "$new" && replace_file "$file" "$new" || return 1
+  ag_jnl cloud-logins done
+}
+
+# Removes the file only while it is still the one this step wrote.
+undo_cloud_logins() {
+  local file="$state/cloud-logins.json" g z
+  ag_jlast cloud-logins
+  [[ $REPLY == (begun|done) ]] || return 0
+  ag_jfind cloud-logins begun || return 1
+  ag_jval gcloud; g=$REPLY
+  ag_jfind cloud-logins begun; ag_jval azure; z=$REPLY
+  if [[ -f $file ]] && /usr/bin/jq -e --arg g "$g" --arg z "$z" '. == {aws: "off", gcloud: $g, azure: $z}' "$file" >/dev/null 2>&1; then
+    /bin/rm -f -- "$file" || return 1
+  fi
+  ag_jnl cloud-logins undone
+}
+
 # S3: two renames, the old app into the transaction folder, then the new app into
 # place; between them there is no app (test point app-gap).
 do_app() {
@@ -1480,7 +1538,7 @@ ag_stamp_write() {
     --arg release "$ag_rid_new" --argjson at "$EPOCHSECONDS" --arg app_inputs "$ag_app_inputs" --argjson links "$links" \
     --argjson harnesses "$harnesses" \
     '{version: $version, tag: $tag, commit: $commit, release: $release, installed_at: $at, app_inputs: $app_inputs,
-      harnesses: $harnesses, files: ([inputs | select(length > 66) | (startswith("\\")) as $e | (if $e then .[1:] else . end) as $l
+      harnesses: $harnesses, cloud_logins: true, files: ([inputs | select(length > 66) | (startswith("\\")) as $e | (if $e then .[1:] else . end) as $l
         | {key: ($l[66:] | if $e then gsub("\\\\(?<c>[\\\\n])"; if .c == "n" then "\n" else "\\" end) else . end), value: $l[0:64]}] | from_entries), links: $links}' > "$out" || return 1
   replace_file "$stamp" "$out" || return 1
   /bin/sync

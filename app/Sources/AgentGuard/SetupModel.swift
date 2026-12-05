@@ -140,10 +140,13 @@ final class SetupModel {
 
     // MARK: Step 3
 
-    /// Credential rows to show as locked. ~/.pypirc and ~/.password-store only when present.
+    /// Credential rows to show as locked. ~/.pypirc and ~/.password-store only when
+    /// present. The cloud login folders have their own switches, so they are left out.
     var lockedCredentials: [DetectedCredential] {
-        (detect?.credentials ?? []).filter { item in
+        let cloudFolders = Set((detect?.cloud ?? []).map(\.path))
+        return (detect?.credentials ?? []).filter { item in
             let name = PathDisplay.name(item.path)
+            guard !cloudFolders.contains(item.path) else { return false }
             return item.present || !(name == ".pypirc" || name == ".password-store")
         }
     }

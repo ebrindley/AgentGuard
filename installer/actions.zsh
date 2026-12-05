@@ -133,6 +133,7 @@ ag_registry() {
     switch   pi-extension     harness:pi                all      do_pi_extension       undo_pi_extension
     switch   rulebook         engine                    all      do_rulebook           undo_rulebook
     switch   rulejson         engine                    all      do_rulejson           undo_rulejson
+    switch   cloud-logins     engine                    all      do_cloud_logins       undo_cloud_logins
     switch   app              engine                    plain    do_app                undo_app
     switch   current          engine                    all      do_current            undo_current
     switch   fwd-cli          migrate:opencode-guard    migrate  do_fwd_cli            undo_fwd_cli
