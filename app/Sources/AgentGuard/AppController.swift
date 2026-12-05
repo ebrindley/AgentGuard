@@ -33,6 +33,9 @@ final class AppController {
     /// Set when Agent Guard itself asked the launcher to stop.
     @ObservationIgnored var stopRequested = false
     @ObservationIgnored var openWatch: Task<Void, Never>?
+    /// The OpenCode processes that existed before the current launch, and how to
+    /// tell this launch's from them. Nil until a launch has started.
+    @ObservationIgnored var launchDetector: OpenDetector?
     @ObservationIgnored var diagnostics = LauncherDiagnostics()
     @ObservationIgnored var reopening = false
     @ObservationIgnored var lastProjects: [String] = []
@@ -214,7 +217,31 @@ final class AppController {
         return NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty
     }
 
-    /// From the splash: OpenCode is open without protection.
+    /// The running OpenCode processes this launch started, and only those. An
+    /// OpenCode that was already open, or that the user opened meanwhile, is
+    /// never in the list.
+    func ourOpenCodeApps() -> [NSRunningApplication] {
+        guard let detector = launchDetector else { return [] }
+        let apps = NSRunningApplication.runningApplications(withBundleIdentifier: AppPaths.openCodeBundleID)
+        let current = apps.map { OpenCodeProcess(pid: $0.processIdentifier, started: ProcessQuery.startTime(of: $0.processIdentifier)) }
+        let mine = Set(detector.ours(
+            in: current, appSession: ProcessQuery.session(of: getpid()), launcher: launcher?.processIdentifier).map(\.pid))
+        return apps.filter { mine.contains($0.processIdentifier) }
+    }
+
+    /// Asks the OpenCode this launch started to quit, and waits. Leaves any other OpenCode alone.
+    func quitOurOpenCode(timeout: TimeInterval) async -> Bool {
+        ourOpenCodeApps().forEach { $0.terminate() }
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if ourOpenCodeApps().isEmpty { return true }
+            try? await Task.sleep(for: .milliseconds(250))
+        }
+        return ourOpenCodeApps().isEmpty
+    }
+
+    /// From the splash: OpenCode is open without protection. The user asked for
+    /// that OpenCode to quit, so it is the one case that stops a foreign one.
     func quitAndReopenProtected() {
         launch.problem = nil
         launch.setDetail(1, "Waiting for OpenCode to quit")
@@ -235,7 +262,7 @@ final class AppController {
         reopening = true
         Task {
             defer { reopening = false }
-            guard await quitOpenCode(timeout: 20) else {
+            guard await quitOurOpenCode(timeout: 20) else {
                 Alerts.show("OpenCode did not quit", "Save your work in OpenCode, quit it, then try again.", style: .warning)
                 return
             }
@@ -266,8 +293,9 @@ final class AppController {
         launchActive = false
         Task {
             await stopLauncher()
-            // The launcher normally takes OpenCode down with it; anything left is asked to quit.
-            let quit = await quitOpenCode(timeout: 5)
+            // The launcher normally takes OpenCode down with it; anything of this
+            // launch's that is left is asked to quit. Another OpenCode is not touched.
+            let quit = await quitOurOpenCode(timeout: 5)
             if !quit {
                 Alerts.show("OpenCode did not quit", "Quit OpenCode yourself, then quit Agent Guard again.", style: .warning)
             }

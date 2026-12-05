@@ -28,6 +28,8 @@ final class AccessModel {
     private(set) var list: ListResult?
     var loadError: String?
     var actionError: String?
+    /// Something the engine's answer or the list means for the last change, in plain words.
+    var notice: String?
     private(set) var loading = false
     /// Items chosen with + or dropped, waiting for the user to pick what they can do.
     var pending: [URL] = []
@@ -98,26 +100,50 @@ final class AccessModel {
         list.map { ProjectsFolder.scope(of: $0, folder: projectsFolder) }
     }
 
+    /// "Only the project I open" never needs the folder: `@project` turns on, and
+    /// the notice asks for the folder when it is unknown. "Everything" needs it.
     func select(_ choice: ProjectsScope) async {
-        if choice == .everything, projectsFolder == nil {
-            await chooseProjectsFolder()
-            guard projectsFolder != nil else { return }
+        var folder = projectsFolder
+        if choice == .everything, folder == nil {
+            guard let picked = await pickProjectsFolder() else { return }
+            remember(picked)
+            folder = picked
         }
-        guard let folder = projectsFolder, let list else { return }
-        let allowed = ProjectsFolder.isAllowed(folder, in: list)
-        await perform { try await self.engine.applyProjectsScope(choice, folder: folder, folderAllowed: allowed) }
+        let chosen = folder
+        await performReporting { try await self.engine.applyProjectsScope(choice, folder: chosen) }
     }
 
+    /// Changing the folder moves its grant with it.
     func chooseProjectsFolder() async {
-        guard let url = await Pickers.chooseFolder(
-            message: "Choose the folder that holds your projects.", prompt: "Choose") else { return }
-        rememberedFolder = url.path
-        Preferences.projectsFolder = url.path
+        guard let picked = await pickProjectsFolder() else { return }
+        let old = projectsFolder
+        await performReporting {
+            let notes = try await self.engine.moveProjectsFolder(from: old, to: picked)
+            self.remember(picked)
+            return notes
+        }
+    }
+
+    private func pickProjectsFolder() async -> String? {
+        await Pickers.chooseFolder(message: "Choose the folder that holds your projects.", prompt: "Choose")?.path
+    }
+
+    private func remember(_ folder: String) {
+        rememberedFolder = folder
+        Preferences.projectsFolder = folder
     }
 
     private func perform(_ work: () async throws -> Void) async {
+        await performReporting { try await work(); return [] }
+    }
+
+    private func performReporting(_ work: () async throws -> [String]) async {
         actionError = nil
-        do { try await work() } catch { actionError = error.localizedDescription }
+        notice = nil
+        do {
+            let notes = try await work()
+            notice = notes.isEmpty ? nil : notes.joined(separator: " ")
+        } catch { actionError = error.localizedDescription }
         await reload()
     }
 

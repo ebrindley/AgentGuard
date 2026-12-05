@@ -39,11 +39,16 @@ struct AccessView: View {
                             Text("Neither choice is on, so only the other folders below can be changed.")
                                 .foregroundStyle(.secondary)
                         }
+                        if let notice = model.notice {
+                            Label(notice, systemImage: "info.circle")
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                         Button("Choose projects folder…") { Task { await model.chooseProjectsFolder() } }
                     } header: {
                         Text("Projects")
                     } footer: {
-                        Text("OpenCode Desktop also keeps folders you have opened before (agent-guard app-projects), and they stay allowed.")
+                        Text("OpenCode Desktop also remembers folders you have opened before (agent-guard app-projects). They can be changed only while \"Only the project I open\" is on. With \"Everything in my projects folder\", only that folder's entry applies.")
                     }
                     Section {
                         if list.entries.isEmpty {

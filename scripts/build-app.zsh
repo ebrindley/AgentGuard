@@ -142,7 +142,18 @@ incoming="$dist/.Agent Guard.app.incoming"
 /bin/rm -rf -- "$incoming"
 /usr/bin/ditto "$app" "$incoming" || { /bin/rm -rf -- "$incoming"; die "cannot copy the app into $dist"; }
 /usr/bin/codesign --verify --strict "$incoming" || { /bin/rm -rf -- "$incoming"; die "the copied app fails codesign --verify --strict"; }
-/bin/rm -rf -- "$final"
-/bin/mv "$incoming" "$final" || die "cannot move the app into place"
+# The old app is renamed aside, the verified one moved in, and only then is the
+# old one deleted. If the move fails the old one goes back.
+previous="$dist/.Agent Guard.app.previous"
+/bin/rm -rf -- "$previous"
+if [[ -e $final || -L $final ]]; then
+  /bin/mv "$final" "$previous" || { /bin/rm -rf -- "$incoming"; die "cannot move the old app aside"; }
+fi
+if ! /bin/mv "$incoming" "$final"; then
+  /bin/rm -rf -- "$incoming"
+  [[ ! -e $previous ]] || /bin/mv "$previous" "$final" || die "cannot move the app into place, and the old app is at $previous"
+  die "cannot move the app into place"
+fi
+/bin/rm -rf -- "$previous"
 
 print -r -- "$final"

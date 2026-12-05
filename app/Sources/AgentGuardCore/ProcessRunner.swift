@@ -178,6 +178,57 @@ public struct LineBuffer: Sendable {
     }
 }
 
+/// Counts plain output lines that have been queued and not yet read, so the
+/// queue has a ceiling without ever evicting a protocol line.
+final class PlainLineBudget: @unchecked Sendable {
+    private let lock = NSLock()
+    private let limit: Int
+    private var waiting = 0
+
+    init(limit: Int) { self.limit = limit }
+
+    static func isProtocol(_ line: String) -> Bool {
+        let text = line.drop { $0 == " " || $0 == "\t" }
+        return text.hasPrefix(StageParser.stagePrefix) || text.hasPrefix(StageParser.errorPrefix)
+    }
+
+    /// True when `line` may be queued.
+    func admit(_ line: String) -> Bool {
+        if Self.isProtocol(line) { return true }
+        lock.lock()
+        defer { lock.unlock() }
+        guard waiting < limit else { return false }
+        waiting += 1
+        return true
+    }
+
+    func consumed() {
+        lock.lock()
+        waiting = max(0, waiting - 1)
+        lock.unlock()
+    }
+
+    /// `inner` as seen by the consumer; each plain line it reads frees a place.
+    func stream(over inner: AsyncStream<ProcessEvent>) -> AsyncStream<ProcessEvent> {
+        let reader = IteratorBox(inner.makeAsyncIterator())
+        return AsyncStream(unfolding: { [self] in
+            let event = await reader.next()
+            switch event {
+            case .stdout(let line), .stderr(let line):
+                if !Self.isProtocol(line) { consumed() }
+            default: break
+            }
+            return event
+        })
+    }
+}
+
+final class IteratorBox: @unchecked Sendable {
+    private var iterator: AsyncStream<ProcessEvent>.Iterator
+    init(_ iterator: AsyncStream<ProcessEvent>.Iterator) { self.iterator = iterator }
+    func next() async -> ProcessEvent? { await iterator.next() }
+}
+
 /// A child whose output is read line by line, for the installer and the
 /// launcher. The child is the app's own process, so macOS keeps the app as its
 /// responsible process for privacy prompts.
@@ -207,16 +258,21 @@ public final class StreamingProcess: @unchecked Sendable {
         p.standardOutput = outPipe
         p.standardError = errPipe
 
-        // A launcher that prints without end must not grow the queue: the newest
-        // lines win, and `.exited` is always the newest.
-        let (stream, continuation) = AsyncStream<ProcessEvent>.makeStream(bufferingPolicy: .bufferingNewest(Self.queuedLines))
+        // A child that prints without end must not grow the queue. Plain output
+        // lines beyond `queuedLines` waiting are dropped; protocol lines
+        // (`agent-guard-stage:`, `agent-guard-error:`) and `.exited` never are.
+        let (inner, continuation) = AsyncStream<ProcessEvent>.makeStream()
+        let queue = PlainLineBudget(limit: Self.queuedLines)
         let readers = DispatchGroup()
         for (pipe, isOut) in [(outPipe, true), (errPipe, false)] {
             readers.enter()
             DispatchQueue.global().async {
                 var lines = LineBuffer()
                 let handle = pipe.fileHandleForReading
-                func emit(_ line: String) { continuation.yield(isOut ? .stdout(line) : .stderr(line)) }
+                func emit(_ line: String) {
+                    guard queue.admit(line) else { return }
+                    continuation.yield(isOut ? .stdout(line) : .stderr(line))
+                }
                 while true {
                     let chunk = handle.availableData
                     if chunk.isEmpty { break }
@@ -242,7 +298,7 @@ public final class StreamingProcess: @unchecked Sendable {
             continuation.finish()
             throw error
         }
-        return stream
+        return queue.stream(over: inner)
     }
 
     /// Asks the child to stop (SIGTERM, then SIGKILL after two seconds).

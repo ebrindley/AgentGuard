@@ -86,6 +86,8 @@ extension AppController {
         let result: Result<EngineStatus, any Error>
         do { result = .success(try await engine.status()) } catch { result = .failure(error) }
         let status = try? result.get()
+        // A launch cancelled during the probe goes no further.
+        guard !Task.isCancelled else { return false }
         switch EngineAssessment.assess(result, bundledVersion: bundled?.version) {
         case .ready:
             break
@@ -198,12 +200,20 @@ extension AppController {
     private func runLauncher(projects: [String]) async {
         launch.activate(1)
         let mode = OpenDetector.mode(for: try? await engine.status())
+        // Nothing below suspends before the launcher starts, so a launch
+        // cancelled up to here never spawns it.
+        guard !Task.isCancelled, launchActive else { return }
+        let startedAt = Date()
+        // OpenCode processes that exist before the launch are not this launch's.
+        let detector = OpenDetector(
+            mode: mode, openingAt: startedAt, launchedAt: startedAt,
+            snapshot: Set(OpenCodeProcesses.current().map(\.pid)))
+        launchDetector = detector
         let watcher = BlockWatcher(url: paths.eventsLog) { Notifier.shared.postBlocked() }
         blockWatcher = watcher
         diagnostics = LauncherDiagnostics()
         let child = StreamingProcess()
         let events: AsyncStream<ProcessEvent>
-        let startedAt = Date()
         do {
             events = try child.start(
                 paths.launcher, EngineClient.launcherArguments(projects: projects),
@@ -224,7 +234,7 @@ extension AppController {
                 if case .stage(let id) = diagnostics.record(line) {
                     if id == "opening", !sawOpening {
                         sawOpening = true
-                        openWatch = Task { await self.waitUntilOpen(child, mode: mode, startedAt: startedAt) }
+                        openWatch = Task { await self.waitUntilOpen(child, detector: detector) }
                     }
                     handleStage(id)
                 }
@@ -257,13 +267,14 @@ extension AppController {
     /// OpenCode counts as open only on evidence (see `OpenDetector`), never on a
     /// timeout. After a minute without it the splash says it is still starting
     /// and shows the launcher's output; the wait goes on.
-    private func waitUntilOpen(_ child: StreamingProcess, mode: OpenDetector.Mode, startedAt: Date) async {
-        let detector = OpenDetector(mode: mode, openingAt: Date())
+    private func waitUntilOpen(_ child: StreamingProcess, detector launchDetector: OpenDetector) async {
+        let detector = OpenDetector(
+            mode: launchDetector.mode, openingAt: Date(), launchedAt: launchDetector.launchedAt,
+            snapshot: launchDetector.snapshot)
         var showingStill = false
         while !Task.isCancelled {
             let verdict = detector.verdict(
-                now: Date(), launcherRunning: child.isRunning,
-                appStartedAfterLaunch: openCodeStarted(after: startedAt))
+                now: Date(), launcherRunning: child.isRunning, current: OpenCodeProcesses.current())
             switch verdict {
             case .open:
                 if child.isRunning { didOpen() }
@@ -280,12 +291,6 @@ extension AppController {
             }
             try? await Task.sleep(for: .milliseconds(250))
         }
-    }
-
-    /// An OpenCode app process that began after Agent Guard started this launch.
-    private func openCodeStarted(after date: Date) -> Bool {
-        NSRunningApplication.runningApplications(withBundleIdentifier: AppPaths.openCodeBundleID)
-            .contains { ($0.launchDate ?? .distantPast) >= date.addingTimeInterval(-1) }
     }
 
     private func didOpen() {

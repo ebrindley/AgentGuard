@@ -171,9 +171,34 @@ public enum SelfUpdate {
         return (bytes, entries, false)
     }
 
-    /// Expands `archive` into `directory` with ditto while watching how much it
-    /// writes; a archive that grows past `limits` is stopped and refused.
+    /// Entry count and total uncompressed size from the last line of
+    /// `zipinfo -t`: "12 files, 3456 bytes uncompressed, 789 bytes compressed:  77.2%".
+    static func parseZipSummary(_ output: String) -> (entries: Int, bytes: Int64)? {
+        guard let line = output.split(whereSeparator: \.isNewline).last(where: { $0.contains("bytes uncompressed") }) else { return nil }
+        let words = line.split(separator: " ").map(String.init)
+        guard let files = words.firstIndex(where: { $0.hasPrefix("file") }), files >= 1, let entries = Int(words[files - 1]),
+              let marker = words.firstIndex(of: "bytes"), marker >= 1, let bytes = Int64(words[marker - 1].replacingOccurrences(of: ",", with: ""))
+        else { return nil }
+        return (entries, bytes)
+    }
+
+    /// Reads the ZIP's central directory (nothing is extracted) and refuses an
+    /// archive whose entry count or uncompressed size is over `limits`.
+    static func preflight(_ archive: URL, limits: ExtractionLimits) async throws {
+        let result = try await ProcessRunner.run(URL(fileURLWithPath: "/usr/bin/zipinfo"), ["-t", archive.path], timeout: 30)
+        guard result.status == 0, let summary = parseZipSummary(result.stdout) else {
+            throw Failure.badArchive("its contents could not be read")
+        }
+        guard summary.entries <= limits.maxEntries, summary.bytes <= limits.maxBytes else {
+            throw Failure.badArchive("it is too large when unpacked")
+        }
+    }
+
+    /// Expands `archive` into `directory`. The central directory is checked
+    /// first; ditto then runs while the folder is watched, as a backstop for an
+    /// archive whose directory understates what it holds.
     static func unpack(_ archive: URL, into directory: URL, limits: ExtractionLimits = .standard) async throws {
+        try await preflight(archive, limits: limits)
         let tooBig = Failure.badArchive("it is too large when unpacked")
         let ok = try await withThrowingTaskGroup(of: Bool.self) { group in
             group.addTask {

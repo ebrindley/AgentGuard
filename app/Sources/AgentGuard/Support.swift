@@ -1,3 +1,4 @@
+import AgentGuardCore
 import AppKit
 import SwiftUI
 
@@ -34,6 +35,15 @@ enum BundleInfo {
     static var isAppBundle: Bool { Bundle.main.bundleURL.pathExtension == "app" }
 
     static var resources: URL { Bundle.main.resourceURL ?? Bundle.main.bundleURL }
+}
+
+/// The OpenCode app's running processes as the system lists them.
+enum OpenCodeProcesses {
+    static func current() -> [OpenCodeProcess] {
+        NSRunningApplication.runningApplications(withBundleIdentifier: AppPaths.openCodeBundleID).map {
+            OpenCodeProcess(pid: $0.processIdentifier, started: ProcessQuery.startTime(of: $0.processIdentifier))
+        }
+    }
 }
 
 /// Open and save panels as async calls. Hidden files are always visible because

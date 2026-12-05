@@ -31,11 +31,18 @@ window is open, the app quits. Quitting Agent Guard while OpenCode is open asks
 first and quits OpenCode too, because OpenCode's output goes through a pipe the
 app holds. Quitting, or closing the splash before OpenCode opens, sends the
 launcher SIGTERM and waits up to 15 seconds for it to stop OpenCode and its
-server before SIGKILL.
+server before SIGKILL. Agent Guard stops only the OpenCode its own launcher
+started. An OpenCode that was already open, or that you opened yourself meanwhile,
+is left alone, and quitting Agent Guard does not close it.
 
 OpenCode counts as open on evidence, never on a timeout. After the launcher's
-`opening` stage, a Desktop launch is open once an OpenCode app process
-(`ai.opencode.desktop`) exists that started after the app began the launch; a CLI
+`opening` stage, a Desktop launch is open once a process of the OpenCode app
+(`ai.opencode.desktop`) exists that was not running before the launch. The app
+lists those PIDs before it starts the launcher, because the engine starts the
+OpenCode binary directly, outside Launch Services, so the app's launch date is
+not available. A PID that was listed before is not counted unless its process
+start time is after the launch began. The processes the app may stop are the new
+ones in its own session or descended from its launcher. A CLI
 or V2 launch, which has no app, is open once the launcher has kept running two
 seconds after `opening`. With neither after 60 seconds the splash says "OpenCode is
 still starting" with the launcher's last output under "Show Details" and keeps
@@ -63,7 +70,8 @@ with its output. The app keeps the launcher's last 200 lines and its last
   signing first: it never replaces a newer version, and never replaces a Developer
   ID-signed app with an ad hoc one. It offers to open the installed one instead. The
   swap keeps the old bundle under a backup name and puts it back, and checks that
-  it is back, if anything fails.
+  it is back, if anything fails. A symbolic link at the destination, dangling or
+  not, counts as present: it is never replaced or deleted.
 
 Access lists `agent-guard list --json`: one row per entry with a Can change /
 Read only / Blocked menu, a remove button, and warnings for entries the engine
@@ -75,8 +83,19 @@ entry the list has, else the app asks). "Only the project I open" runs
 folder" runs `list add allow <projects folder>` then `list project off`. The
 selection shown comes from the list's `project` flag and whether the projects
 folder is under ALLOW (both on counts as everything; neither on selects nothing).
-OpenCode Desktop also keeps the folders you opened before
-(`agent-guard app-projects`), and they stay allowed either way; the window says so.
+`list remove` removes a path from every section, so Access reads `list --json`
+first and runs it only on a folder that is under ALLOW alone. If the folder is also
+listed under DENY or READ ONLY, it leaves the entries alone, turns `@project` on,
+and says the folder is still allowed because it is listed in another section.
+"Everything" never uses `list add` on a folder listed only under DENY or READ ONLY,
+because that would move it. With the projects folder unknown, "Only the project I
+open" still turns `@project` on and asks for the folder in a note. Changing the
+projects folder moves its grant: in Everything the old folder leaves ALLOW and the
+new one joins it; in Only the project I open neither is left under ALLOW.
+OpenCode Desktop also remembers the folders you opened before
+(`agent-guard app-projects`). Those are writable only while "Only the project I
+open" is on; with "Everything in my projects folder", only that folder's ALLOW
+entry applies. The window says so.
 If the latest reload failed, a banner says the list may be out of date, even while
 the last list is shown. The window reloads when the Guard List changes on disk.
 Changes apply the next time OpenCode opens; while OpenCode is open, "Quit and
@@ -120,9 +139,11 @@ changes nothing.
 - Release build (Info.plist `AGTeamIdentifier` is a Team ID), automatic updates on,
   newer release: the app downloads `Agent-Guard-<V>.zip` and its `.sha256` over
   HTTPS. The download stops as soon as it passes 200 MB (checked as the bytes
-  arrive), the volume must have room for it and its expansion, and `ditto`
-  expands it into a scratch folder that is watched and refused past 600 MB or
-  20,000 entries. It then checks, in order: the SHA-256 matches; the archive holds
+  arrive) and the volume must have room for it and its expansion. Before anything
+  is extracted, `zipinfo -t` reads the ZIP's central directory and the update is
+  refused past 600 MB uncompressed or 20,000 entries; `ditto` then expands it into
+  a scratch folder that is watched against the same caps, in case the directory
+  understates the contents. It then checks, in order: the SHA-256 matches; the archive holds
   `Agent Guard.app`; the app's bundle ID is `io.github.ebrindley.agentguard` and
   its version is the release's and newer than the running one (so an older signed
   release cannot be replayed); and its code signature, checked with `SecStaticCode`
@@ -165,8 +186,9 @@ Dock drops) and `Contents/Resources/engine/` (`install.sh`,
 `scripts/compile-icon.zsh` when it exists, signs with the hardened runtime and
 `profiles/opencode/assets/AgentGuard.entitlements`, and runs
 `codesign --verify --strict`. The app is assembled in a scratch folder and copied
-into `--out` only after it is signed and verified, so a failed build leaves the
-previous app alone. `install.sh` and the archive come from one `release.sh` run
+into `--out` only after it is signed and verified. An existing app there is
+renamed aside, the new one moved in, and the old one deleted last; if the move
+fails the old one goes back. `install.sh` and the archive come from one `release.sh` run
 and must not be changed afterwards: `install.sh` embeds the archive's digest.
 
 Tests: `cd app && swift test`. The package has a library, `AgentGuardCore` (engine

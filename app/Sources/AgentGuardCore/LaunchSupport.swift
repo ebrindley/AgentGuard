@@ -38,12 +38,28 @@ public struct LauncherDiagnostics: Sendable, Equatable {
     public var lastLine: String? { lines.last { !$0.trimmingCharacters(in: .whitespaces).isEmpty } }
 }
 
+/// A running process of the OpenCode app, as the system reports it.
+public struct OpenCodeProcess: Sendable, Equatable {
+    public var pid: Int32
+    /// When it began, when the system says.
+    public var started: Date?
+
+    public init(pid: Int32, started: Date? = nil) {
+        self.pid = pid
+        self.started = started
+    }
+}
+
 /// Decides when OpenCode counts as open. The launcher printing `opening` is not
-/// enough: a Desktop launch is open once the OpenCode app process exists and was
-/// started after Agent Guard began (an older process is not ours); a CLI or V2
-/// launch has no app, so it is open once the launcher has kept running for a
-/// moment after `opening`. A launch that shows neither within `patience` is
-/// reported as still starting, never as protected.
+/// enough. The engine starts the OpenCode binary directly, outside Launch
+/// Services, so the app's launch date is not available; the evidence is a process
+/// ID. Before the launch, Agent Guard records the PIDs of OpenCode that were
+/// already running (`snapshot`). A Desktop launch is open once a process of the
+/// OpenCode bundle exists that is not in that snapshot (or, when it is in it, one
+/// that began after the launch, which is a reused PID). Without a snapshot the
+/// start time decides. A CLI or V2 launch has no app, so it is open once the
+/// launcher has kept running for a moment after `opening`. A launch that shows
+/// neither within `patience` is reported as still starting, never as protected.
 public struct OpenDetector: Sendable, Equatable {
     public enum Mode: Sendable, Equatable { case desktopApp, cli }
     public enum Verdict: Sendable, Equatable { case waiting, open, stillStarting }
@@ -53,17 +69,32 @@ public struct OpenDetector: Sendable, Equatable {
 
     public let mode: Mode
     public let openingAt: Date
+    /// When the launch began; start times are compared with this.
+    public let launchedAt: Date
+    /// PIDs of OpenCode before the launch; nil when they could not be listed.
+    public let snapshot: Set<Int32>?
 
-    public init(mode: Mode, openingAt: Date) {
+    public init(mode: Mode, openingAt: Date, launchedAt: Date? = nil, snapshot: Set<Int32>? = nil) {
         self.mode = mode
         self.openingAt = openingAt
+        self.launchedAt = launchedAt ?? openingAt
+        self.snapshot = snapshot
     }
 
-    public func verdict(now: Date, launcherRunning: Bool, appStartedAfterLaunch: Bool) -> Verdict {
+    /// True when `process` is not one that was open before the launch.
+    public func isNew(_ process: OpenCodeProcess) -> Bool {
+        let startedAfterLaunch = process.started.map { $0 >= launchedAt.addingTimeInterval(-1) } ?? false
+        guard let snapshot else { return startedAfterLaunch }
+        return !snapshot.contains(process.pid) || startedAfterLaunch
+    }
+
+    public func newProcesses(in current: [OpenCodeProcess]) -> [OpenCodeProcess] { current.filter(isNew) }
+
+    public func verdict(now: Date, launcherRunning: Bool, current: [OpenCodeProcess]) -> Verdict {
         let waited = now.timeIntervalSince(openingAt)
         switch mode {
         case .desktopApp:
-            if appStartedAfterLaunch { return .open }
+            if !newProcesses(in: current).isEmpty { return .open }
         case .cli:
             if launcherRunning, waited >= Self.cliSettle { return .open }
         }
@@ -74,6 +105,22 @@ public struct OpenDetector: Sendable, Equatable {
     public static func mode(for status: EngineStatus?) -> Mode {
         guard let opencode = status?.opencode else { return .desktopApp }
         return opencode.app == nil && opencode.cli != nil ? .cli : .desktopApp
+    }
+
+    /// The OpenCode processes this launch may stop: new ones, in Agent Guard's
+    /// own session or descended from its launcher. One that was open before the
+    /// launch, or that the user opened meanwhile from the Dock, is never ours.
+    public func ours(
+        in current: [OpenCodeProcess], appSession: Int32?, launcher: Int32?,
+        sessionOf: (Int32) -> Int32? = ProcessQuery.session(of:),
+        descends: (Int32, Int32) -> Bool = { ProcessQuery.descends($0, from: $1) }
+    ) -> [OpenCodeProcess] {
+        guard snapshot != nil else { return [] }
+        return newProcesses(in: current).filter { process in
+            if let appSession, sessionOf(process.pid) == appSession { return true }
+            if let launcher, descends(process.pid, launcher) { return true }
+            return false
+        }
     }
 }
 
@@ -120,15 +167,34 @@ public enum ProjectsScope: Sendable, Equatable {
     case neither
 }
 
+public enum ProjectsStep: Sendable, Equatable {
+    case remove(String)
+    case add(String)
+    case project(Bool)
+}
+
+/// The list commands for a Projects change, and what to tell the user. Built
+/// from a fresh `list --json` so that a `list remove`, which removes the path
+/// from every section, only ever runs on a folder that is under ALLOW alone.
+public struct ProjectsPlan: Sendable, Equatable {
+    public var steps: [ProjectsStep] = []
+    public var notes: [String] = []
+}
+
 public enum ProjectsFolder {
     /// Without a trailing slash or `.` and `..` parts.
     public static func normalized(_ path: String) -> String {
         URL(fileURLWithPath: path).standardizedFileURL.path
     }
 
-    public static func isAllowed(_ folder: String, in list: ListResult) -> Bool {
+    /// The sections that list `folder`.
+    public static func sections(of folder: String, in list: ListResult) -> Set<ListSection> {
         let target = normalized(folder)
-        return list.entries.contains { $0.section == .allow && normalized($0.path) == target }
+        return Set(list.entries.filter { normalized($0.path) == target }.map(\.section))
+    }
+
+    public static func isAllowed(_ folder: String, in list: ListResult) -> Bool {
+        sections(of: folder, in: list).contains(.allow)
     }
 
     /// The remembered folder, else the one ALLOW entry the list has (the one
@@ -144,23 +210,100 @@ public enum ProjectsFolder {
         if folderAllowed { return .everything }
         return list.project ? .onlyOpened : .neither
     }
-}
 
-extension EngineClient {
-    /// "Only the project I open" removes the projects folder from ALLOW and turns
-    /// `@project` on. "Everything in my projects folder" adds the folder to ALLOW
-    /// and turns `@project` off. OpenCode Desktop's remembered folders
-    /// (`agent-guard app-projects`) are separate and stay allowed either way.
-    public func applyProjectsScope(_ scope: ProjectsScope, folder: String, folderAllowed: Bool) async throws {
+    // MARK: Plans
+
+    private static func name(_ folder: String) -> String { PathDisplay.abbreviated(folder) }
+
+    /// Steps that leave `folder` out of ALLOW without touching another section.
+    private static func stopAllowing(_ folder: String, _ list: ListResult, into plan: inout ProjectsPlan) {
+        let found = sections(of: folder, in: list)
+        guard found.contains(.allow) else { return }
+        if found == [.allow] {
+            plan.steps.append(.remove(folder))
+        } else {
+            plan.notes.append("\(name(folder)) is still allowed because it is also listed in another section, so Agent Guard did not remove it.")
+        }
+    }
+
+    /// Steps that put `folder` under ALLOW. A folder listed only under another
+    /// section is left alone: `list add` would move it. Returns false then.
+    @discardableResult
+    private static func startAllowing(_ folder: String, _ list: ListResult, into plan: inout ProjectsPlan) -> Bool {
+        let found = sections(of: folder, in: list)
+        if found.contains(.allow) { return true }
+        if !found.isEmpty {
+            plan.notes.append("\(name(folder)) is listed as blocked or read only, so Agent Guard did not allow it. Change it in the list below.")
+            return false
+        }
+        plan.steps.append(.add(folder))
+        return true
+    }
+
+    /// "Only the project I open" or "Everything in my projects folder".
+    public static func planScope(_ scope: ProjectsScope, folder: String?, list: ListResult) -> ProjectsPlan {
+        var plan = ProjectsPlan()
         switch scope {
         case .onlyOpened:
-            if folderAllowed { try await remove(path: folder) }
-            try await setProject(true)
+            if let folder {
+                stopAllowing(folder, list, into: &plan)
+            } else {
+                plan.notes.append("Choose your projects folder so Agent Guard can stop allowing all of it.")
+            }
+            plan.steps.append(.project(true))
         case .everything:
-            try await add(.allow, path: folder)
-            try await setProject(false)
+            guard let folder else {
+                plan.notes.append("Choose your projects folder first.")
+                return plan
+            }
+            if startAllowing(folder, list, into: &plan) { plan.steps.append(.project(false)) }
         case .neither:
             break
         }
+        return plan
+    }
+
+    /// The projects folder changes: its grant moves with it, in whatever mode
+    /// the list is in now. Everything: the old folder leaves ALLOW and the new
+    /// one joins it. Only the project I open: neither is left under ALLOW.
+    public static func planMove(from old: String?, to new: String, list: ListResult) -> ProjectsPlan {
+        var plan = ProjectsPlan()
+        if let old, normalized(old) == normalized(new) { return plan }
+        switch scope(of: list, folder: old) {
+        case .everything:
+            // The new grant comes first, so a failure never leaves the user with neither.
+            startAllowing(new, list, into: &plan)
+            if let old { stopAllowing(old, list, into: &plan) }
+        case .onlyOpened:
+            if let old { stopAllowing(old, list, into: &plan) }
+            stopAllowing(new, list, into: &plan)
+        case .neither:
+            break
+        }
+        return plan
+    }
+}
+
+extension EngineClient {
+    /// Runs `plan` and returns what to tell the user.
+    func perform(_ plan: ProjectsPlan) async throws -> [String] {
+        for step in plan.steps {
+            switch step {
+            case .remove(let path): try await remove(path: path)
+            case .add(let path): try await add(.allow, path: path)
+            case .project(let on): try await setProject(on)
+            }
+        }
+        return plan.notes
+    }
+
+    /// Reads the list, then applies a Projects choice. See `ProjectsFolder.planScope`.
+    public func applyProjectsScope(_ scope: ProjectsScope, folder: String?) async throws -> [String] {
+        try await perform(ProjectsFolder.planScope(scope, folder: folder, list: try await list()))
+    }
+
+    /// Reads the list, then moves the projects folder's grant. See `ProjectsFolder.planMove`.
+    public func moveProjectsFolder(from old: String?, to new: String) async throws -> [String] {
+        try await perform(ProjectsFolder.planMove(from: old, to: new, list: try await list()))
     }
 }

@@ -89,7 +89,10 @@ public enum AppMover {
     /// `codesign --verify --strict` before it replaces anything.
     public static func install(from source: URL, to destination: URL) async throws {
         let fm = FileManager.default
-        if fm.fileExists(atPath: destination.path),
+        if BundleSwap.isLink(destination) {
+            throw Failure.replace("\(destination.lastPathComponent) is a link, and Agent Guard does not replace links.")
+        }
+        if BundleSwap.isPresent(destination),
            let refusal = refusal(source: Facts.read(source), installed: Facts.read(destination)) {
             throw Failure.refused(refusal)
         }

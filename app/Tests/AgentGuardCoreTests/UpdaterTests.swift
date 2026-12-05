@@ -187,6 +187,53 @@ import Testing
         try text.write(to: url.appending(path: "marker"), atomically: true, encoding: .utf8)
     }
 
+    @Test func aLinkAtTheDestinationIsNeverReplacedOrDeleted() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "ag-swap-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let target = root.appending(path: "elsewhere/Agent Guard.app")
+        let apps = root.appending(path: "Applications")
+        try makeBundle(target, marker: "mine")
+        try FileManager.default.createDirectory(at: apps, withIntermediateDirectories: true)
+        let link = apps.appending(path: "Agent Guard.app")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+        let staged = root.appending(path: "work/new.app")
+        try makeBundle(staged, marker: "new")
+        #expect(throws: BundleSwap.Failure.self) { try BundleSwap.replace(link, with: staged) }
+        #expect(BundleSwap.isLink(link))
+        #expect(marker(target) == "mine")
+        #expect(marker(staged) == "new")
+    }
+
+    @Test func aDanglingLinkAtTheDestinationCountsAsPresent() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "ag-swap-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let apps = root.appending(path: "Applications")
+        try FileManager.default.createDirectory(at: apps, withIntermediateDirectories: true)
+        let link = apps.appending(path: "Agent Guard.app")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: root.appending(path: "nowhere"))
+        let staged = root.appending(path: "work/new.app")
+        try makeBundle(staged, marker: "new")
+        #expect(BundleSwap.isPresent(link))
+        #expect(!FileManager.default.fileExists(atPath: link.path))
+        #expect(throws: BundleSwap.Failure.self) { try BundleSwap.replace(link, with: staged) }
+        #expect(BundleSwap.isLink(link))
+        #expect(marker(staged) == "new")
+    }
+
+    @Test func theMoverRefusesALinkAtTheDestination() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "ag-move-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appending(path: "dmg/Agent Guard.app")
+        try await makeApp(at: source, sign: true)
+        let apps = root.appending(path: "home/Applications")
+        try FileManager.default.createDirectory(at: apps, withIntermediateDirectories: true)
+        let link = apps.appending(path: "Agent Guard.app")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: root.appending(path: "nowhere"))
+        await #expect(throws: AppMover.Failure.self) { try await AppMover.install(from: source, to: link) }
+        #expect(BundleSwap.isLink(link))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: apps.path) == ["Agent Guard.app"])
+    }
+
     private struct Injected: Error, LocalizedError { var errorDescription: String? { "injected failure." } }
 
     @Test func swapPutsTheNewBundleInPlaceAndLeavesNoBackup() throws {
@@ -257,6 +304,30 @@ import Testing
         #expect(try FileManager.default.contentsOfDirectory(atPath: out.path).count == 4)
     }
 
+    @Test func zipSummaryParsing() {
+        #expect(SelfUpdate.parseZipSummary("12 files, 3456 bytes uncompressed, 789 bytes compressed:  77.2%\n")?.entries == 12)
+        #expect(SelfUpdate.parseZipSummary("1 file, 10 bytes uncompressed, 9 bytes compressed:  10.0%")?.bytes == 10)
+        #expect(SelfUpdate.parseZipSummary("Archive:  x.zip\n2 files, 1,000 bytes uncompressed, 9 bytes compressed:  10.0%")?.bytes == 1000)
+        #expect(SelfUpdate.parseZipSummary("not a summary") == nil)
+        #expect(SelfUpdate.parseZipSummary("") == nil)
+    }
+
+    @Test func theCentralDirectoryIsReadBeforeAnythingIsExtracted() async throws {
+        let (root, archive) = try await zipFixture(files: 30, bytesEach: 10)
+        defer { try? FileManager.default.removeItem(at: root) }
+        // Entries include the folder entry ditto writes, so this counts at least 30.
+        try await SelfUpdate.preflight(archive, limits: .init(maxBytes: 1_000_000, maxEntries: 100))
+        await #expect(throws: SelfUpdate.Failure.badArchive("it is too large when unpacked")) {
+            try await SelfUpdate.preflight(archive, limits: .init(maxBytes: 1_000_000, maxEntries: 5))
+        }
+        await #expect(throws: SelfUpdate.Failure.badArchive("it is too large when unpacked")) {
+            try await SelfUpdate.preflight(archive, limits: .init(maxBytes: 100, maxEntries: 100))
+        }
+        await #expect(throws: SelfUpdate.Failure.badArchive("its contents could not be read")) {
+            try await SelfUpdate.preflight(root.appending(path: "content/f0"), limits: .standard)
+        }
+    }
+
     @Test func unpackRefusesTooManyEntries() async throws {
         let (root, archive) = try await zipFixture(files: 30, bytesEach: 10)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -265,6 +336,8 @@ import Testing
         await #expect(throws: SelfUpdate.Failure.badArchive("it is too large when unpacked")) {
             try await SelfUpdate.unpack(archive, into: out, limits: .init(maxBytes: 1_000_000, maxEntries: 10))
         }
+        // Refused from the directory alone: nothing was written.
+        #expect(try FileManager.default.contentsOfDirectory(atPath: out.path).isEmpty)
     }
 
     @Test func unpackRefusesTooManyBytes() async throws {
