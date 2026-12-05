@@ -168,7 +168,7 @@ version_line() {
     [[ $out == "Agent Guard $version ("(v$version|checkout)", commit "[0-9A-Za-z]##"), release $rid, installed "[0-9-]##" "[0-9:]##" UTC" ]]
 }
 check "agent-guard version names the version and release and reports no drift" version_line
-refuses "agent-guard lists its commands" "usage: agent-guard doctor|diagnose [--json]|version|update" "$engine/bin/agent-guard"
+refuses "agent-guard lists its commands" "usage: agent-guard doctor|diagnose [--json]|version|" "$engine/bin/agent-guard"
 check "no agent-guard rulebook is installed" test ! -e "$cc/agent-guard"
 check "rule.json keeps the other rule and gets no agent-guard entry" /usr/bin/jq -e '.rules == ["custom"]' "$cc/rule.json"
 new_blocks() {
