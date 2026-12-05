@@ -38,7 +38,7 @@ export function isolateHarness(tree) {
 export function layout(tree, engine, rid = '0.0.0-20260101T000000Z') {
   const release = join(engine, 'releases', rid);
   mkdirSync(join(release, 'profiles'), { recursive: true });
-  for (const f of ['launch', 'profile.sb', 'account.zsh', 'lookup.zsh', 'updates.zsh', 'peers.zsh', 'peer-runtime.sb', 'peers', 'checker']) cpSync(join(tree, 'engine', f), join(release, f), { recursive: true });
+  for (const f of ['launch', 'profile.sb', 'account.zsh', 'lookup.zsh', 'guard-list.zsh', 'updates.zsh', 'peers.zsh', 'peer-runtime.sb', 'peers', 'checker']) cpSync(join(tree, 'engine', f), join(release, f), { recursive: true });
   cpSync(join(tree, 'profiles/opencode'), join(release, 'profiles/opencode'), { recursive: true });
   cpSync(join(tree, 'profiles/grok'), join(release, 'profiles/grok'), { recursive: true });
   mkdirSync(join(release, 'bin'), { recursive: true });
@@ -204,6 +204,9 @@ export function release(source, out, { home, tag, version, url }) {
   writeFileSync(archive + '.sha256', run(['/usr/bin/shasum', '-a', '256', `${name}.tar.gz`], { cwd: dest }));
   rmSync(unpacked, { recursive: true, force: true });
   const bootstrap = join(dest, 'install.sh');
+  // The repacked archive has a new digest, which the bootstrap embeds for --archive.
+  const digest = readFileSync(archive + '.sha256', 'utf8').split(/\s+/)[0];
+  replaceOnce(bootstrap, /local src= archive_sha256='[0-9a-f]{64}'/.exec(readFileSync(bootstrap, 'utf8'))[0], `local src= archive_sha256='${digest}'`);
   replaceOnce(bootstrap, seams.downloadBase, `local repo=${quote(url)}; local -a curl_proto=()`);
   replaceOnce(bootstrap, seams.bootstrapHome, `REPLY=${quote(home)}`);
   replaceOnce(bootstrap, seams.testPoint, testPoint);

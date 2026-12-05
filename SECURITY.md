@@ -305,7 +305,8 @@ behind linked ancestors. These changes follow the 0.2.0 prerelease.
   accepted by Gatekeeper is installed whatever the service intended, as with
   the vendor's own updater, since the harness vendor's released code is
   trusted ([threat model](docs/THREAT-MODEL.md#2-trust-boundaries)). The offer
-  is a dialog you answer.
+  is a dialog you answer, unless you turned on automatic updates in the
+  Agent Guard app, which then accepts it for you.
 - Work a shared Grok leader runs. Agent Guard covers the Grok process its
   launcher starts, interactive or headless (`grok -p`), and the tools that run
   in that process. Work sent to a leader already running outside Agent Guard,

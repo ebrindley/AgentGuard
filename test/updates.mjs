@@ -76,10 +76,13 @@ const startup = (mode = 'gui', args = '', input = '') => run(`ag_update_startup 
 const installCalls = join(temp, 'install-calls');
 executable(join(temp, 'restart'), `home=${quote(home)}; engine=${quote(engine)}; source ${quote(module)}\nag_update_startup gui OpenCode "$0" "$@" || exit $?\n/usr/bin/jq -cn --arg cwd "$PWD" --arg marker "\${AGENT_GUARD_UPDATE_RESTART:-}" --args '{cwd:$cwd,marker:$marker,args:$ARGS.positional}' -- "$@"\n`);
 const helperPid = join(temp, 'helper-pid'), alertArgs = join(temp, 'alert-args'), noticeArgs = join(temp, 'notice-args');
+// Every call of the osascript stand-in, so a launch that must show nothing can be seen to call it never.
+const dialogCalls = join(temp, 'dialog-calls');
 // The window helper stub idles until stopped. The updater stub waits for it to
 // start when AG_WAIT_HELPER is set, so a missed stop is visible as a live pid.
 function ui() {
-  executable(join(temp, 'dialog'), `if [[ $1 == -l ]]; then print -r -- $$ > ${quote(helperPid)}; exec /bin/sleep 30; fi\n` +
+  executable(join(temp, 'dialog'), `print -r -- "$*" >> ${quote(dialogCalls)}\n` +
+    `if [[ $1 == -l ]]; then print -r -- $$ > ${quote(helperPid)}; exec /bin/sleep 30; fi\n` +
     `[[ "$*" == *'display dialog'* ]] && print -rl -- "$@" > ${quote(alertArgs)}\n` +
     `[[ "$*" == *'display notification'* ]] && print -rl -- "$@" > ${quote(noticeArgs)}\n` +
     `print -r -- ${quote(answer)}\n`);
@@ -488,6 +491,60 @@ try {
     assert.equal(r.stdout, 'status 0\n'); assert.deepEqual(desktopRequests(start), ['/opencode-desktop-update?current=2.3.0']);
     unchanged(before);
   });
+  const appMode = 'export AGENT_GUARD_APP=1';
+  await check('in the native app a desktop update installs without asking when automatic updates are on, with no dialog, window or notice', async () => {
+    publish('2.4.0'); answer = 'Update'; ui(); installApp(); rmSync(dialogCalls, { force: true }); const start = requests.length;
+    const r = await desktop(`${appMode} AGENT_GUARD_APP_AUTO_UPDATE=1`);
+    assert.equal(r.stdout, 'agent-guard-stage: opencode-update-check\nagent-guard-stage: opencode-update-install\nstatus 2\n', r.stderr);
+    assert.equal(r.stderr, '');
+    assert.deepEqual(desktopRequests(start), ['/opencode-desktop-update?current=2.3.0', '/files/opencode-desktop-mac-arm64.zip']);
+    assert.match(readFileSync(join(appPath, 'Contents/Info.plist'), 'utf8'), /<string>2\.4\.0<\/string>/);
+    assert.equal(existsSync(dialogCalls), false);
+    assert.deepEqual(readdirSync(appParent), ['OpenCode.app']);
+    // The terminal's notice is not shown either, for a caller that notifies after the run.
+    assert.equal((await run(`${appMode}; ag_update_notify gui OpenCode 2.4.0`)).stderr, '');
+    assert.equal(existsSync(dialogCalls), false);
+    answer = 'Later'; ui();
+  });
+  await check('in the native app a desktop update is skipped unless automatic updates are on, and never asks', async () => {
+    publish('2.4.0'); answer = 'Update'; ui(); const before = installApp(); rmSync(dialogCalls, { force: true }); const start = requests.length;
+    for (const extra of [appMode, `${appMode}; AGENT_GUARD_APP_AUTO_UPDATE=0`, `${appMode}; AGENT_GUARD_APP_AUTO_UPDATE=`]) {
+      const r = await desktop(extra);
+      assert.equal(r.stdout, 'agent-guard-stage: opencode-update-check\nstatus 0\n', extra);
+    }
+    assert.deepEqual(desktopRequests(start).filter((u) => u.startsWith('/files/')), []);
+    assert.equal(existsSync(dialogCalls), false);
+    unchanged(before);
+    // The preference still turns every offer off.
+    preference('off'); const r = await desktop(`${appMode} AGENT_GUARD_APP_AUTO_UPDATE=1`); preference('on');
+    assert.equal(r.stdout, 'status 0\n'); unchanged(before);
+    answer = 'Later'; ui();
+  });
+  await check('in the native app a failed desktop update returns 1 and a terminal launch with the variable set is unchanged', async () => {
+    publish('2.4.0', {}, { sha256: '0'.repeat(64) }); installApp(); rmSync(dialogCalls, { force: true });
+    const r = await desktop(`${appMode} AGENT_GUARD_APP_AUTO_UPDATE=1`);
+    assert.equal(r.stdout, 'agent-guard-stage: opencode-update-check\nagent-guard-stage: opencode-update-install\nstatus 1\n');
+    assert.match(readFileSync(appLog, 'utf8'), /^OpenCode update stopped: the download does not match the SHA-256/);
+    assert.equal(existsSync(dialogCalls), false);
+    const code = await run(`app=${quote(appPath)}; mode=gui; fail() { print -r -- "fail $failure_code: $*"; exit 3 }; fail_code() { failure_code=$1; shift; fail "$@" }; ${appMode} AGENT_GUARD_APP_AUTO_UPDATE=1; opencode_desktop_launch_offer`);
+    assert.equal(code.status, 3);
+    assert.match(code.stdout, /^agent-guard-stage: opencode-update-check\nagent-guard-stage: opencode-update-install\nfail update-failed: the OpenCode update failed and the app was not changed\. /);
+    // Only a gui launch is app mode.
+    publish('2.4.0'); installApp(); answer = 'Later'; ui();
+    const t = await run(`${appMode} AGENT_GUARD_APP_AUTO_UPDATE=1; app=${quote(appPath)}; opencode_desktop_offer cli; print -r -- "status $?"`);
+    assert.doesNotMatch(t.stdout, /agent-guard-stage/);
+  });
+  await check('in the native app the launcher makes no Agent Guard update offer and no request for it', async () => {
+    stamp('v2026.11.01'); answer = 'Update'; ui(); rmSync(dialogCalls, { force: true }); rmSync(installCalls, { force: true });
+    const before = requests.length;
+    const r = await run(`${appMode} AGENT_GUARD_APP_AUTO_UPDATE=1; ag_update_startup gui OpenCode /unused; print -r -- "status $?"`);
+    assert.equal(r.stdout, 'status 0\n', r.stderr); assert.equal(r.stderr, '');
+    assert.equal(requests.length, before); assert.equal(existsSync(dialogCalls), false); assert.equal(existsSync(installCalls), false);
+    // Outside the app the same launch still asks.
+    answer = 'Later'; ui(); rmSync(alertArgs, { force: true });
+    const plain = await run('ag_update_startup gui OpenCode /unused; print -r -- "status $?"');
+    assert.equal(requests.length - before, 1); assert.ok(readFileSync(alertArgs, 'utf8').includes('An update is available'), plain.stderr);
+  });
   await check('an accepted desktop update replaces the app, shows the dialog and window, logs and cleans up', async () => {
     publish('2.4.0'); answer = 'Update'; ui(); installApp(); rmSync(helperPid, { force: true }); desktopDelay = 300; const start = requests.length;
     const r = await desktop();
@@ -566,7 +623,7 @@ try {
   });
   await check('the launcher\'s desktop offer stops on a failed update or another version and reads the executable again after an update', async () => {
     publish('2.4.0'); installApp(); rmSync(noticeArgs, { force: true });
-    const launch = (extra) => run(`app=${quote(appPath)}; mode=gui; main=before; fail() { print -r -- "fail: $*"; exit 3 }; ${extra}; opencode_desktop_launch_offer; print -r -- "main=$main"`);
+    const launch = (extra) => run(`app=${quote(appPath)}; mode=gui; main=before; fail() { print -r -- "fail: $*"; exit 3 }; fail_code() { shift; fail "$@" }; ${extra}; opencode_desktop_launch_offer; print -r -- "main=$main"`);
     let r = await launch('opencode_desktop_run() { return 1 }');
     assert.equal(r.status, 3); assert.equal(r.stdout, `fail: the OpenCode update failed and the app was not changed. To update by hand, quit OpenCode and install the download from opencode.ai. Details: ${appLog}\n`);
     mkdirSync(join(home, 'homebrew/bin'), { recursive: true }); mkdirSync(join(home, 'homebrew/Caskroom/opencode-desktop'), { recursive: true }); executable(join(home, 'homebrew/bin/brew'), 'exit 99\n');

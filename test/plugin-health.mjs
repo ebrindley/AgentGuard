@@ -10,7 +10,7 @@ import { once } from 'node:events';
 // Fault injection stays in this disposable-home fixture. It observes readiness
 // and refusal behavior without launching OpenCode or invoking a model.
 const self = fileURLToPath(import.meta.url);
-const cases = ['healthy', 'rules-missing', 'engine-import', 'engine-init', 'api-import', 'hooks-missing', 'updated', 'unsafe-version', 'outer-sandbox'];
+const cases = ['healthy', 'rules-missing', 'engine-import', 'engine-init', 'api-import', 'hooks-missing', 'updated', 'unsafe-version', 'outer-sandbox', 'native-app', 'native-app-off'];
 if (process.argv[2] !== '--case') {
   const source = resolve(process.argv[2] ?? join(dirname(self), '../profiles/opencode/plugin.js'));
   // Outside temp: the repository confirmation leaves repositories in temp folders alone.
@@ -50,6 +50,11 @@ fs.copyFileSync(['../../engine/checker', '../../checker'].map(d => join(dirname(
 fs.mkdirSync(join(directory, 'repo/.git'), { recursive: true });
 fs.mkdirSync(join(checker, 'rules'), { recursive: true });
 fs.writeFileSync(join(checker, 'rules/rule.json'), '{}');
+// The native app is found by its executable name; the AppleScript app's is "applet".
+if (name === 'native-app' || name === 'native-app-off') {
+  fs.mkdirSync(join(home, 'Applications/Agent Guard.app/Contents/MacOS'), { recursive: true });
+  fs.writeFileSync(join(home, 'Applications/Agent Guard.app/Contents/MacOS', name === 'native-app' ? 'AgentGuard' : 'applet'), '');
+}
 const deniedRoot = join(directory, 'private');
 const denied = join(deniedRoot, marker);
 const credentialFile = join(home, '.ssh', 'id_fixture');
@@ -57,7 +62,7 @@ const envFile = join(directory, '.env');
 const unrelated = join(home, marker + '-unclassified');
 const protectedFile = join(home, '.cc-safety-net', marker);
 if (name !== 'rules-missing') fs.writeFileSync(join(state, 'rules.json'), JSON.stringify({
-  allow: [directory], readonly: [], deny: [deniedRoot], skills: [], configs: [], protected: [], credentials: [join(home, '.ssh')], checker, preparationStatus: 'ready',
+  allow: [directory], readonly: [], deny: name === 'native-app' ? [deniedRoot, join(home, '.ssh')] : [deniedRoot], skills: [], configs: [], protected: [], credentials: [join(home, '.ssh')], checker, preparationStatus: 'ready',
 }));
 let net = 'export default { server: async () => ({ "tool.execute.before": async (_info, output) => { if(output.args?.command?.includes("FAIL-RULE")) throw new Error("BLOCKED by CC Safety Net\\n\\nReason: CC Safety Net refused\\nRule: custom.agent-guard-git/hooks-path\\n"); if(output.args?.command?.includes("FAIL-MIXED")) throw new Error("BLOCKED by CC Safety Net\\n\\nReason: [My_Rules/No_Force] refused\\n\\nRule: custom.My_Rules/No_Force\\n"); if(output.args?.command?.includes("FAIL-CLOSED")) throw new Error("blocked\\nRule: analysis.failed-closed\\n"); if(output.args?.command?.includes("FAIL-NET")) throw Object.assign(new Error("' + marker + '"), { code: "ENAMETOOLONG" }); } }) };';
 if (name === 'engine-import') net = 'throw new Error("' + marker + '");';
@@ -141,7 +146,7 @@ if (host === 'v2') {
       output.output = event.result.content.map(part => part.text).join('\n');
     },
   };
-  assert.equal((await rpc.status()).state, name === 'outer-sandbox' ? 'inactive' : ['healthy', 'updated', 'unsafe-version'].includes(name) ? 'active' : 'degraded');
+  assert.equal((await rpc.status()).state, name === 'outer-sandbox' ? 'inactive' : ['healthy', 'updated', 'unsafe-version', 'native-app', 'native-app-off'].includes(name) ? 'active' : 'degraded');
   if (name === 'healthy') {
     const permissions = await rpc.permissions();
     assert.equal(permissions.availability, 'observed');
@@ -173,7 +178,7 @@ if (name === 'outer-sandbox') {
   console.log(`ok plugin health ${host} ${name}: the outer-sandbox variable overrides the probe and refuses as unguarded`);
   process.exit(0);
 }
-const ready = ['healthy', 'updated', 'unsafe-version'].includes(name);
+const ready = ['healthy', 'updated', 'unsafe-version', 'native-app', 'native-app-off'].includes(name);
 assert.equal(health.state, ready ? 'active' : 'degraded');
 assert.equal(status.description.includes(ready ? '[agent-guard:ready]' : '[agent-guard:degraded]'), true);
 if (name === 'updated') {
@@ -189,6 +194,23 @@ if (ready) {
   const denial = { output: 'touch: /x: Operation not permitted' };
   await after({ tool: 'bash' }, denial);
   assert.match(denial.output, /^touch: \/x: Operation not permitted\n\nAgent Guard: this session runs in Agent Guard's sandbox.*ps, open, launchctl and codesign.*outside Agent Guard\.$/s);
+  // The allow step differs with the native app; the blocked-path wording does not.
+  const allowHint = name === 'native-app'
+    ? /It may have blocked this path.*Do not retry with workarounds\. The user can allow a folder by opening Agent Guard and choosing Access, or run the command in a terminal outside Agent Guard\.$/s
+    : /It may have blocked this path.*Do not retry with workarounds\. The user can allow a folder in ~\/Agent Guard\/Guard List\.txt, then relaunch, or run the command in a terminal outside Agent Guard\.$/s;
+  assert.match(denial.output, allowHint);
+  await after({ tool: 'bash' }, denial);
+  assert.equal(denial.output.match(/It may have blocked this path/g).length, 1, 'the note is added once');
+  // Guard List refusals end with the app's Access step only when the native app is installed.
+  const accessStep = ' To allow it, open Agent Guard and choose Access.';
+  for (const [args, tool, ending] of [
+    [{ filePath: denied }, 'read', /is in the DENY list \(~\/Agent Guard\/Guard List\.txt\)\./],
+    [{ filePath: join(home, 'Documents/elsewhere.txt') }, 'write', /is not writable\. Add it under ALLOW in ~\/Agent Guard\/Guard List\.txt, then relaunch\./],
+  ]) await assert.rejects(before({ tool }, { args }), error =>
+    ending.test(error.message) && error.message.endsWith(accessStep) === (name === 'native-app'));
+  // A path under a fixed protection gets no Access hint even when the list also denies it.
+  if (name === 'native-app') await assert.rejects(before({ tool: 'read' }, { args: { filePath: credentialFile } }), error =>
+    /is in the DENY list/.test(error.message) && !error.message.includes('Access'));
   // Decision D18: a command that deletes a repository below its folder needs the
   // user's approval. V1 has no request to raise, so it refuses.
   const remove = () => before({ tool: 'bash', sessionID: 'ses_fixture' }, { args: { command: 'rm DELETE-REPO repo\nprintf "%s" "\u001b\u202e"' } });
@@ -225,13 +247,13 @@ if (ready) {
   await assert.rejects(before({ tool: 'read' }, { args: { filePath: unrelated } }), { code: 'EPERM' });
   await assert.rejects(before({ tool: 'write' }, { args: { filePath: protectedFile } }), /protected \(~\/\.cc-safety-net\).*cannot be unlocked from the Guard List/);
   // Fixed credential and .env protections are explained, not raw EPERM.
-  await assert.rejects(before({ tool: 'read' }, { args: { filePath: credentialFile } }), /fixed Agent Guard protection \(~\/\.ssh is a credential path\)/);
+  if (name !== 'native-app') await assert.rejects(before({ tool: 'read' }, { args: { filePath: credentialFile } }), /fixed Agent Guard protection \(~\/\.ssh is a credential path\)/);
   await assert.rejects(before({ tool: 'read' }, { args: { filePath: envFile } }), /fixed Agent Guard protection \(\.env files are blocked/);
   await before({ tool: 'write' }, { args: { filePath: join(directory, '.env.EXAMPLE') } });
   await assert.rejects(before({ tool: 'bash' }, { args: { command: 'API-DENY', workdir: home } }), new RegExp(marker));
   assert.equal(health.safetyNet.gitRuleCheck, 'passed');
   assert.deepEqual(health.roots.allow, [directory]);
-  assert.deepEqual(health.roots.deny, [deniedRoot]);
+  assert.deepEqual(health.roots.deny, name === 'native-app' ? [deniedRoot, join(home, '.ssh')] : [deniedRoot]);
   assert.ok(health.roots.protected.includes(join(home, '.cc-safety-net')));
   // An analysis failure is reported as one, without the checker's raw error text.
   await assert.rejects(before({ tool: 'bash' }, { args: { command: 'FAIL-NET' } }), error =>
