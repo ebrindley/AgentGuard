@@ -46,9 +46,11 @@ failure with `agent-guard-error: <code>: <message>` as the last line on standard
 error, with the code `opencode-running`, `opencode-missing`, `update-failed`,
 `project-off` or `other`. The installer prints its own stages (`prepare`,
 `assemble`, `selftest`, `switch`, `verify`, `finish`) the same way, and never
-rebuilds the native app. To install from a downloaded archive and its `.sha256`
-file, run the release's `install.sh --archive agent-guard-<version>.tar.gz`; it
-refuses an archive of another version or one that does not match its checksum. Inside guarded OpenCode, the `agent_guard_status` tool reports
+rebuilds the native app. To install from a downloaded archive, run the release's
+`install.sh --archive agent-guard-<version>.tar.gz`; it refuses an archive of
+another version or one that does not match the SHA-256 built into that
+`install.sh`, and needs no `.sha256` file. The installer refuses to run when
+`~/Applications/Agent Guard.app` is a link; remove the link first. Inside guarded OpenCode, the `agent_guard_status` tool reports
 the loaded advisory plugin and its observed guard release. Run `agent-guard doctor` from Terminal outside
 the guard; [diagnostic coverage](OPERATIONS.md#diagnostic-coverage) explains
 what that check verifies and what it skips.

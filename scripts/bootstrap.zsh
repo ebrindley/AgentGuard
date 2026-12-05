@@ -1,8 +1,9 @@
 #!/bin/zsh
 # Agent Guard bootstrap, published as the release asset install.sh:
 #   /bin/zsh -c "$(/usr/bin/curl -fsSL https://github.com/ebrindley/AgentGuard/releases/latest/download/install.sh)" install.sh [args]
-# With --archive FILE the archive FILE and its checksum file FILE.sha256 are used in
-# place of the download; every other argument goes to the installer.
+# With --archive FILE the archive FILE is used in place of the download, checked
+# against the SHA-256 that release.sh embedded in this file; every other argument
+# goes to the installer.
 # scripts/release.sh fills in the tag, the version and the account lookup.
 # Everything runs inside agent_guard_bootstrap, called in a brace group on the
 # last line: text cut off anywhere, even inside that line, fails to parse and runs nothing.
@@ -13,11 +14,15 @@ agent_guard_bootstrap() {
   local repo='https://github.com/ebrindley/AgentGuard'; local -a curl_proto=(--proto '=https' --proto-redir '=https')
   local home= engine= state= stage= txn= a= f= url= err= eperm= owner= me= want= got= sums=
   local -a field left rest
-  local src=
+  local src= archive_sha256='@ARCHIVE_SHA256@'
   integer fresh=0 locked=0 adopted=0 tries=0
 
   while (( $# )); do
     case $1 in
+      # The installer's options that take a value: the value is never read as an option here.
+      (--projects|--approval-preference)
+        rest+=("$1"); shift
+        if (( $# )); then rest+=("$1"); shift; fi ;;
       (--archive)
         (( $# >= 2 )) && [[ -n $2 ]] || { print -ru2 -- 'Agent Guard: usage: --archive FILE'; exit 2 }
         src=${2:A}; shift 2 ;;
@@ -146,10 +151,8 @@ agent_guard_bootstrap() {
   if [[ -n $src ]]; then
     # Copied into the stage first, so what is verified is what is unpacked.
     [[ ${src:t} == "$a" ]] || die "${src:t} is not the archive of version $version ($a)"
-    [[ -f $src && -f $src.sha256 ]] || die "cannot read $src and $src.sha256"
-    for f in $a $a.sha256; do
-      /bin/cp -- "${src:h}/$f" "$stage/dl/$f" || die "cannot copy ${src:h}/$f"
-    done
+    [[ -f $src ]] || die "cannot read $src"
+    /bin/cp -- "$src" "$stage/dl/$a" || die "cannot copy $src"
   else
     for f in $a $a.sha256; do
       url="$repo/releases/download/$tag/$f"
@@ -158,11 +161,17 @@ agent_guard_bootstrap() {
   fi
   test_point after-download || die "stopped at after-download"
 
-  # Field by field: shasum -c would take the file name from the checksum file.
-  sums=$(<"$stage/dl/$a.sha256")
-  field=(${=sums})
-  (( $#field == 2 )) && [[ ${field[1]} == [0-9a-f](#c64) && ${field[2]} == "$a" ]] || die "malformed $a.sha256"
-  want=${field[1]}
+  if [[ -n $src ]]; then
+    # A local archive is trusted by this file's embedded digest only, never by a file beside it.
+    [[ $archive_sha256 == [0-9a-f](#c64) ]] || die "this bootstrap has no archive digest"
+    want=$archive_sha256
+  else
+    # Field by field: shasum -c would take the file name from the checksum file.
+    sums=$(<"$stage/dl/$a.sha256")
+    field=(${=sums})
+    (( $#field == 2 )) && [[ ${field[1]} == [0-9a-f](#c64) && ${field[2]} == "$a" ]] || die "malformed $a.sha256"
+    want=${field[1]}
+  fi
   got=$(/usr/bin/shasum -a 256 -- "$stage/dl/$a") || die "cannot hash $a"
   got=${got%% *}
   [[ $got == "$want" ]] || die "checksum mismatch for $a: expected $want, got $got"

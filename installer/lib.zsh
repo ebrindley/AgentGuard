@@ -901,6 +901,8 @@ ag_app_decide() {
     ag_app_rebuild=0 ag_app_inputs=native
     return 0
   fi
+  # Neither replaced nor removed: the link may lead anywhere.
+  [[ ! -L $app ]] || { ag_err "$app is a link, which the installer does not replace; remove the link, or install the native Agent Guard app there, then run this again"; return 1 }
   [[ -f $ents ]] || { ag_err "the release has no $ents"; return 1 }
   ag_app_script
   s=$( { print -r -- "$REPLY"; print -r -- "$bundle_id"; ag_app_usage_text; print -r -- "$REPLY"
@@ -1460,7 +1462,8 @@ ag_stamp_write() {
   local -a files kv
   test_point stamp || return 1
   # The native app updates itself and is signed by its own identity, so the stamp does not hash it.
-  if ag_app_native; then
+  # The transaction's recorded decision decides, also when recovery resumes it.
+  if [[ $ag_app_inputs == native ]]; then
     files=("$rel"/**/*(.DN))
   else
     ag_app_valid "$app" || { ag_err "cannot stamp $app: its executable is missing or its signature is invalid"; return 1 }

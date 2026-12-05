@@ -161,9 +161,20 @@ done
 print -r -- "$version" > "$stage/$name/VERSION"
 print -r -- "$commit" > "$stage/$name/COMMIT"
 
-# The bootstrap: each placeholder must occur exactly once in the template.
+/bin/mkdir -p "$dist"
+archive="$name.tar.gz"
+# Only files are listed, so the archive has no folder entries. The fixed owner
+# keeps the builder's account name out of the archive.
+(cd "$stage" && COPYFILE_DISABLE=1 /usr/bin/tar -czf "$archive" --no-xattrs --no-acls --no-fflags \
+  --uid 0 --gid 0 --uname root --gname wheel "$name/VERSION" "$name/COMMIT" "${files[@]/#/$name/}")
+(cd "$stage" && /usr/bin/shasum -a 256 "$archive" > "$archive.sha256")
+sums=(${=$(<"$stage/$archive.sha256")})
+(( $#sums == 2 )) && [[ ${sums[1]} == [0-9a-f](#c64) ]] || die "cannot read the archive's SHA-256"
+
+# The bootstrap: each placeholder must occur exactly once in the template. It
+# carries the archive's SHA-256, which is all that vouches for a local archive.
 text=$(<"$root/scripts/bootstrap.zsh")
-for p v in @TAG@ "$tag" @VERSION@ "$version" @ACCOUNT_HOME@ "$account"; do
+for p v in @TAG@ "$tag" @VERSION@ "$version" @ACCOUNT_HOME@ "$account" @ARCHIVE_SHA256@ "${sums[1]}"; do
   parts=("${(@ps:$p:)text}")
   (( $#parts == 2 )) || die "scripts/bootstrap.zsh: $p occurs $(( $#parts - 1 )) times, expected once"
   text=${parts[1]}$v${parts[2]}
@@ -173,13 +184,6 @@ print -r -- "$text" > "$stage/install.sh"
 
 /bin/zsh "$root/scripts/check-seams.zsh" "$stage/$name" "$stage/install.sh" || die "seam check failed"
 
-/bin/mkdir -p "$dist"
-archive="$name.tar.gz"
-# Only files are listed, so the archive has no folder entries. The fixed owner
-# keeps the builder's account name out of the archive.
-(cd "$stage" && COPYFILE_DISABLE=1 /usr/bin/tar -czf "$archive" --no-xattrs --no-acls --no-fflags \
-  --uid 0 --gid 0 --uname root --gname wheel "$name/VERSION" "$name/COMMIT" "${files[@]/#/$name/}")
-(cd "$stage" && /usr/bin/shasum -a 256 "$archive" > "$archive.sha256")
 /bin/mv -f "$stage/$archive" "$stage/$archive.sha256" "$stage/install.sh" "$dist/"
 print -r -- "$dist/$archive"
 print -r -- "$dist/$archive.sha256"

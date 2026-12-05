@@ -905,6 +905,26 @@ app=\${0%/*/*/*}
         }
         console.log("ok launch gui in the native app ends a failed update, an unreadable app and a running app with one coded line and no dialog")
 
+        // A launcher failure with no code of its own, here a launch log it cannot write, still
+        // ends with a coded line in the app, and adds nothing outside it.
+        install(); arrange("Later"); rmSync(called, { force: true })
+        chmodSync(log, 0o444)
+        try {
+          r = launch(null, ["gui"], appEnv)
+          assert.notEqual(r.status, 0, r.stderr)
+          assert.deepEqual(stages(r), ["agent-guard-stage: opencode-found"])
+          assert.equal(finalError(r), `agent-guard-error: other: Agent Guard stopped before OpenCode started (status ${r.status}). Details: ${log}`)
+          assert.equal(r.stderr.match(/agent-guard-error/g).length, 1)
+          assert.equal(recorded(), null)
+          r = launch(null, ["gui"])
+          assert.notEqual(r.status, 0)
+          assert.doesNotMatch(r.stderr, /agent-guard-error/)
+        } finally {
+          chmodSync(log, 0o644)
+        }
+        assert.equal(existsSync(called), false)
+        console.log("ok launch gui in the native app ends a failure that has no code of its own with a coded other line")
+
         // Whether a session can write the app bundle: not by default, and yes under an ALLOW entry that contains it.
         const expected = verdict => ["create", "modify", "sibling", "rename"].map(name => `${name}-${verdict}`)
         assert.deepEqual(readFileSync(writes, "utf8").trimEnd().split("\n"), expected("denied"))

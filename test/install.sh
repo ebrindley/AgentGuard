@@ -259,6 +259,37 @@ point= boot v0.0.2
 rc=$?
 (( rc == 0 )) && ! /usr/bin/plutil -extract AGNativeApp raw "$app/Contents/Info.plist" >/dev/null 2>&1 && [[ $(/usr/bin/jq -r .app_inputs "$state/stamp.json") != native ]] &&
   /usr/bin/codesign --verify --strict "$app" 2>/dev/null && pass 'without either, the applet is built as before' || { fail "applet after the native app (exit $rc)"; show }
+# A link at the app's path is neither replaced nor removed.
+/bin/mv "$app" "$run/real.app" && /bin/ln -s "$run/real.app" "$app"
+linked=$(/usr/bin/find "$run/real.app" -type f -exec /usr/bin/shasum -a 256 {} + | /usr/bin/sort)
+point= boot v0.0.2
+rc=$?
+(( rc != 0 )) && /usr/bin/grep -q "Agent Guard.app is a link, which the installer does not replace; remove the link" "$out" && [[ -L $app && $(/usr/bin/readlink "$app") == "$run/real.app" ]] &&
+  [[ $(/usr/bin/find "$run/real.app" -type f -exec /usr/bin/shasum -a 256 {} + | /usr/bin/sort) == "$linked" ]] &&
+  pass 'a link at the app path is refused with a message and left as it was' || { fail "link at the app path (exit $rc)"; show }
+boot_env=()
+point= boot v0.0.2 --native-app
+rc=$?
+(( rc == 0 )) && [[ -L $app ]] && pass '--native-app leaves a link at the app path alone' || { fail "--native-app over a link (exit $rc)"; show }
+# Stamp writing follows the transaction's recorded decision, as when recovery resumes it.
+stamped=$( (
+  source "$source_root/installer/lib.zsh"
+  zmodload zsh/datetime
+  t="$run/stamp-decision"
+  /bin/mkdir -p "$t/engine/releases/r1" "$t/stage" "$t/app/Contents"
+  print x > "$t/engine/releases/r1/f"
+  print x > "$t/app/Contents/junk"
+  ag_tstage="$t/stage" engine="$t/engine" ag_rid_new=r1 stamp="$t/stamp.json" app="$t/app" ag_version=0.0.0 ag_tag=v0.0.0 ag_commit=c
+  ag_harnesses=() ag_migration_modules=()
+  test_point() { : }
+  replace_file() { /bin/mv -f "$2" "$1" }
+  ag_app_inputs=native
+  ag_stamp_write || exit 1
+  print -rn -- "$(/usr/bin/jq -r '[.app_inputs, (.files | keys | map(select(contains("/app/"))) | length)] | join(" ")' "$stamp")"
+  ag_app_inputs=applet
+  ag_stamp_write 2>/dev/null && print -n ' applet-stamped' || print -n ' applet-refused'
+) )
+[[ $stamped == 'native 0 applet-refused' ]] && pass 'the stamp follows the recorded decision: native hashes no app file, an applet that is not valid refuses the stamp' || fail "stamp decision: '$stamped'"
 restore A
 [[ ${1:-} != native-app ]] || finish
 

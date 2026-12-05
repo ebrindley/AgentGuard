@@ -21,10 +21,21 @@ launch_args=("$@")
 integer app_mode=0
 if [[ $mode == gui && ${AGENT_GUARD_APP:-} == 1 ]]; then app_mode=1; fi
 failure_code=other
+integer error_printed=0 app_opened=0
 app_stage() {
-  if (( app_mode )); then print -r -- "agent-guard-stage: $1"; fi
+  if (( app_mode )); then
+    print -r -- "agent-guard-stage: $1"
+    [[ $1 != opening ]] || app_opened=1
+  fi
   return 0
 }
+# Any other way the launcher stops before OpenCode starts, such as a log it cannot
+# write, still ends with a coded line. After exec the trap no longer exists.
+app_exit() {
+  (( $1 == 0 || error_printed || app_opened )) ||
+    print -ru2 -- "agent-guard-error: other: Agent Guard stopped before OpenCode started (status $1)${log:+. Details: $log}"
+}
+if (( app_mode )); then trap 'app_exit $?' EXIT; fi
 
 # A refusal before the launch writes its header is appended as its own entry, so
 # it is not read as part of the launch whose log it follows. The stage line stays
@@ -53,6 +64,7 @@ fail() {
   print -ru2 -- "agent-guard: $*"
   if (( app_mode )); then
     print -ru2 -- "agent-guard-error: $failure_code: ${*//$'\n'/ }"
+    error_printed=1
   elif [[ $mode == gui ]]; then
     show_alert "$*"
   fi

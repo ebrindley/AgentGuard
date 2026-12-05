@@ -187,15 +187,19 @@ else
   fail "B7 stub installer ran (exit $rc): $(<$out)"
 fi
 
-# --archive FILE installs from a local archive and its FILE.sha256 instead of downloading,
-# with the same checks; the other arguments reach the installer.
+# --archive FILE installs from a local archive instead of downloading. Only the SHA-256
+# the release embedded in the bootstrap vouches for it, so no checksum file is needed
+# and one beside the archive counts for nothing; the other arguments reach the installer.
 a9=agent-guard-0.0.9.tar.gz
 rel9="$served/v0.0.9"
 local_dir="$run/local"
 /bin/mkdir -p "$local_dir"
-/bin/cp "$rel9/$a9" "$rel9/$a9.sha256" "$local_dir/"
+/bin/cp "$rel9/$a9" "$local_dir/"
 /bin/mv "$rel9/$a9" "$rel9/$a9.sha256" "$run/"
 text=$(<"$rel9/install.sh")
+embedded=$(/usr/bin/grep -o "archive_sha256='[0-9a-f]*'" "$rel9/install.sh")
+want9=(${=$(<"$run/$a9.sha256")})
+[[ $embedded == "archive_sha256='${want9[1]}'" ]] && pass "archive: the bootstrap embeds the archive's SHA-256" || fail "archive: embedded digest: $embedded"
 new_home "$home" >/dev/null
 /bin/rm -f "$run/stub-args"
 /usr/bin/env HOME="$home" /bin/zsh -c "$text" install.sh --projects "$home/Projects/a b" --archive "$local_dir/$a9" --native-app > "$out" 2>&1
@@ -203,13 +207,21 @@ rc=$?
 recorded=("${(@f)$(<"$run/stub-args" 2>/dev/null)}")
 if (( rc == 0 && $#recorded == 8 )); then
   [[ ${recorded[4]} == --stage && ${(j:|:)recorded[6,8]} == "--projects|$home/Projects/a b|--native-app" ]] &&
-    pass "archive: installs from the local archive without a download; the other arguments reach the installer" ||
+    pass "archive: the genuine archive installs without a download or a checksum file; the other arguments reach the installer" ||
     fail "archive: arguments: ${recorded[4,8]}"
   [[ ${recorded[3]#self } == "$engine/stage/${recorded[5]}/tree/agent-guard-0.0.9/profiles/opencode/install.sh" ]] &&
     pass "archive: the installer runs from the staged tree" || fail "archive: staged tree: ${recorded[3]}"
 else
   fail "archive: install (exit $rc): $(<$out)"
 fi
+# A value that reads as the option is still the option's value.
+new_home "$home" >/dev/null
+/bin/rm -f "$run/stub-args"
+/usr/bin/env HOME="$home" /bin/zsh -c "$text" install.sh --archive "$local_dir/$a9" --projects --archive --approval-preference --archive > "$out" 2>&1
+rc=$?
+recorded=("${(@f)$(<"$run/stub-args" 2>/dev/null)}")
+(( rc == 0 && $#recorded == 9 )) && [[ ${(j:|:)recorded[6,9]} == "--projects|--archive|--approval-preference|--archive" ]] &&
+  pass "archive: the value of --projects or --approval-preference is not read as --archive" || fail "archive: option values (exit $rc): $(<$out)"
 # Refused before the installer runs, naming the problem and leaving the home as it was.
 new_home "$home" >/dev/null
 before=$(listing "$home")
@@ -225,15 +237,15 @@ refuse_archive() {  # NAME PATTERN ARGS...
 /bin/mkdir -p "$run/wrong"
 /bin/cp "$rel/$a" "$rel/$a.sha256" "$run/wrong/"
 refuse_archive 'an archive of another version' "agent-guard-0.0.1.tar.gz is not the archive of version 0.0.9" --archive "$run/wrong/$a"
-/bin/mkdir -p "$run/tampered"
-/bin/cp "$local_dir/$a9" "$local_dir/$a9.sha256" "$run/tampered/"
-print -n x >> "$run/tampered/$a9"
-refuse_archive 'an archive that does not match its checksum' "checksum mismatch for $a9" --archive "$run/tampered/$a9"
-/bin/mkdir -p "$run/nosum"
-/bin/cp "$local_dir/$a9" "$run/nosum/"
-refuse_archive 'an archive without a checksum file' "cannot read $run/nosum/$a9 and $run/nosum/$a9.sha256" --archive "$run/nosum/$a9"
-refuse_archive 'an archive that is not there' "cannot read $run/missing/$a9 and" --archive "$run/missing/$a9"
-refuse_archive 'an archive of another name' "is not the archive of version 0.0.9" --archive "$local_dir/$a9.sha256"
+# A session that can write the folder replaces the archive and its checksum file together.
+/bin/mkdir -p "$run/replaced"
+/bin/cp "$local_dir/$a9" "$run/replaced/"
+print -n x >> "$run/replaced/$a9"
+(cd "$run/replaced" && /usr/bin/shasum -a 256 "$a9" > "$a9.sha256")
+refuse_archive 'a replaced archive with a matching replaced checksum file' "checksum mismatch for $a9: expected ${want9[1]}" --archive "$run/replaced/$a9"
+refuse_archive 'an archive that is not there' "cannot read $run/missing/$a9" --archive "$run/missing/$a9"
+/bin/cp "$local_dir/$a9" "$local_dir/other.tar.gz"
+refuse_archive 'an archive of another name' "other.tar.gz is not the archive of version 0.0.9" --archive "$local_dir/other.tar.gz"
 /usr/bin/env HOME="$home" /bin/zsh -c "$text" install.sh --archive > "$out" 2>&1
 rc=$?
 (( rc == 2 )) && /usr/bin/grep -q 'usage: --archive FILE' "$out" && [[ $(listing "$home") == "$before" ]] &&
