@@ -787,6 +787,9 @@ loaded; `/reload` loads the extension now on disk.
   explanation instead of downgrading or leaving them unapplied without a reason.
   `--no-prompt` suppresses the install-complete
   “Edit List?” dialog; startup upgrades use it before restarting the launcher.
+- `agent-guard list` reads and edits the Guard List by the launcher's own rules
+  (`engine/guard-list.zsh`); an edit takes the installer lock. See
+  [Configure OpenCode](USAGE.md#configure-opencode).
 - `agent-guard uninstall` first checks that the stamp identifies the installed
   harnesses. An unreadable or invalid ownership record stops uninstall and keeps
   the guard and saved replacement entries; restore the stamp from a backup

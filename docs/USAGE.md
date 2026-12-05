@@ -474,6 +474,57 @@ Missing suffixes below resolved folders remain restricted. A dangling symlink is
 kept at its name; its missing target is not separately restricted. A tab in a
 path refuses the launch; remove it from the Guard List and reopen OpenCode.
 
+`agent-guard list` reads and edits the list by the launcher's own rules, so a
+script or app need not parse the file. A read takes no lock. An edit takes the
+installer lock, so run it from Terminal, outside any guard; it fails inside a
+guard or while an install runs.
+
+```sh
+agent-guard list                                  # entries, one per line, with any issue
+agent-guard list --json                           # the list as one JSON object
+agent-guard list add allow|readonly|deny PATH     # add at the end of a section
+agent-guard list remove PATH                      # remove every line for PATH
+agent-guard list project on|off                   # uncomment or comment @project
+```
+
+- `--json` prints one object. A read gives `path` (the list), `project` (whether
+  `@project` is on), `entries` and `overrides`. Each entry has `section`
+  (`allow`, `readonly` or `deny`), `text` (the line as written, without its line
+  end), `path` (absolute, with `~`, quotes and Finder escapes read as the launcher
+  reads them, `.`, `..` and repeated slashes applied without consulting the disk,
+  links not resolved), `exists` and `issue`. `overrides` lists each DENY entry that holds an
+  ALLOW or READ ONLY entry, as `{deny, covers}`.
+- `issue` is `null` or what the launcher would do with the line: `not-absolute`
+  (skipped), `refused-essential` (a READ ONLY or DENY entry that holds an
+  essential root, such as `~` or `~/Library`), `refused-sensitive` (an ALLOW
+  entry that holds `~/Library/Application Support`, `~/.config` or `~/.local`),
+  `missing` (an ALLOW entry that does not exist is skipped; a DENY entry that
+  does not exist is kept with a warning) or `has-tab` (a tab refuses the launch).
+  The launcher checks ALLOW existence before the sensitive roots.
+- `add` runs the same checks and refuses with exit 1 and `code` set to
+  `refused-essential`, `refused-sensitive`, `not-absolute`, `missing` (ALLOW
+  only) or `has-tab`; a missing DENY or READ ONLY path is added. The line goes
+  after the last non-blank line of its section, and the heading is created at the
+  end of the file when it is absent. Two lines are one path when `path` reads the
+  same and they resolve to the same place, links followed as the launcher follows
+  them, so `~/Projects/./app` and `~/Projects/app` are one path, but when
+  `~/Work/link` points to `~/Other/dir`, `~/Work/link/../x` (which resolves to
+  `~/Other/x`) and `~/Work/x` are two. `remove` uses the same test. A path already listed
+  under the section changes nothing, and no other line is touched, even when
+  another section lists it too. A path that is not in the section is moved from
+  the sections that list it.
+  `{"ok":true,"changed":BOOL,"entry":{...}}` reports the result. A path with a
+  backslash or whitespace is written in double quotes.
+- `remove` deletes every uncommented line whose path equals PATH, however it is
+  spelled. It applies none of the add checks, so it also removes a line with a
+  tab or one that is not absolute, which block a launch. `project on` uncomments `# @project` under ALLOW, or adds `@project`
+  at the top of ALLOW; `project off` comments it out.
+- Every other byte of the file, its mode and a symlink to it stay as they are.
+  The new file replaces the old by one rename, like the installer's `--projects`
+  edit. The command refuses a list that is not a file or a link to one
+  (`no-list`), a held lock (`busy`) and a guard (`in-session`). With `--json` a
+  failure prints `{"ok":false,"error":"...","code":"..."}`; usage errors exit 2.
+
 - ALLOW permits creating, changing and deleting files inside the listed folder.
 - READ ONLY removes write permission, including within an ALLOW folder. It does
   not restrict reads to listed folders; other readable paths remain readable.
