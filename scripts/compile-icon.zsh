@@ -21,6 +21,17 @@ local icon=${0:A:h:h}/app/Resources/AppIcon.icon
   exit 3
 }
 
+# Only actool 26 (Xcode 26) compiles .icon documents; an older one, for example
+# with Xcode 16 selected, cannot, and is treated as unavailable. A version that
+# cannot be read counts as too old.
+local version
+version=$(/usr/bin/xcrun actool --version 2>/dev/null |
+  /usr/bin/sed -n '/short-bundle-version/{n;s/.*<string>\([0-9]*\).*/\1/p;}' | /usr/bin/head -n 1) || version=
+[[ $version == <-> ]] && (( version >= 26 )) || {
+  print -ru2 -- "compile-icon: actool ${version:-of unknown version} cannot compile .icon documents (needs 26 or later); skipping the Icon Composer icon"
+  exit 3
+}
+
 local tmp
 tmp=$(/usr/bin/mktemp -d "${TMPDIR:-/tmp}/agentguard-icon.XXXXXX") || exit 1
 trap '/bin/rm -rf -- "$tmp"' EXIT
