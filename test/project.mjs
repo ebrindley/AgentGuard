@@ -414,6 +414,7 @@ exit 0
     return g.r.stderr;
   };
 
+  const finalLine = (stderr) => stderr.trimEnd().split('\n').at(-1);
   // No folder yet: the chooser is asked for, once a folder is remembered it is not.
   rmSync(join(engine, 'state/opencode'), { recursive: true, force: true });
   writeFileSync(log, 'previous launch\n');
@@ -444,6 +445,10 @@ exit 0
     refused('incumbent', ['--project', other], /OpenCode is already open, so no dropped folder was added\. Quit OpenCode, open Agent Guard, then drop the folder again/);
     assert.match(readFileSync(log, 'utf8'), /^previous launch\nAgent Guard gui \S+ \S+ \S+ refused before launch\nfailed: OpenCode is already open, so no dropped folder was added\. [^\n]*\nagent-guard-stage:host-launch\n$/);
     assert.doesNotMatch(refused('incumbent, plain', [], /OpenCode is already open/), /dropped folder/);
+    for (const [args, rest] of [[['--project', other], 'OpenCode is already open, so no dropped folder was added.'], [[], 'OpenCode is already open. If you opened it from Agent Guard']]) {
+      const stderr = refused('incumbent, app', args, /OpenCode is already open/, { env: { AGENT_GUARD_APP: '1' } });
+      assert.ok(finalLine(stderr).startsWith(`agent-guard-error: opencode-running: ${rest}`), stderr);
+    }
   } finally { incumbent.kill(); }
   console.log('ok   --project-query answers ask only for an empty store with @project on, and writes nothing; an open app is refused first');
 
@@ -509,6 +514,11 @@ exit 0
   assert.ok(!late.some((l) => l.endsWith('refused before launch')));
   refused('not active, READ ONLY', ['--project', P('Projects/new-good')], /@project is off in/, { text: 'ALLOW\nREAD ONLY\n@project\n' });
   assert.equal(stored(), before);
+  // The native app (AGENT_GUARD_APP=1) gets the same message, then one coded last line.
+  const inApp = refused('not active, app', ['--project', P('Projects/new-good')], /@project is off in/, { text: ALLOW('# @project'), env: { AGENT_GUARD_APP: '1' } });
+  assert.match(inApp, /^agent-guard: @project is off in [^\n]*\n/);
+  assert.match(finalLine(inApp), /^agent-guard-error: project-off: @project is off in .*Guard List\.txt, so the dropped folder was not added\. Remove the # before @project under ALLOW to turn it on\.$/);
+  assert.doesNotMatch(refused('not active', ['--project', P('Projects/new-good')], /@project is off in/, { text: ALLOW('# @project') }), /agent-guard-error/);
   console.log('ok   a refused, missing, malformed or inactive drop fails the launch and the store keeps what it had');
 
   // A name that holds shell syntax is data end to end.
