@@ -755,7 +755,9 @@ exit 7
       const dialog = join(scratch, "dialog")
       const answerFile = join(scratch, "answer")
       const shown = join(scratch, "dialog-args")
-      writeFileSync(dialog, `#!/bin/zsh -f\n[[ $1 == -l ]] && exec /bin/sleep 30\n[[ "$*" == *'display dialog'* || "$*" == *'display alert'* ]] && print -rl -- "$@" > ${quote(shown)}\ncat ${quote(answerFile)}\n`, { mode: 0o755 })
+      // Every call of the stand-in, for a launch that must show nothing.
+      const called = join(scratch, "dialog-calls")
+      writeFileSync(dialog, `#!/bin/zsh -f\nprint -r -- "$*" >> ${quote(called)}\n[[ $1 == -l ]] && exec /bin/sleep 30\n[[ "$*" == *'display dialog'* || "$*" == *'display alert'* ]] && print -rl -- "$@" > ${quote(shown)}\ncat ${quote(answerFile)}\n`, { mode: 0o755 })
       const profileUpdate = join(engine, "current/profiles/opencode/update.zsh")
       writeFileSync(profileUpdate, desktopSeams(readFileSync(profileUpdate, "utf8"), stand, true))
       for (const file of [updates, join(engine, "current/launch")]) writeFileSync(file, readFileSync(file, "utf8").replaceAll("/usr/bin/osascript", quote(dialog)))
@@ -813,6 +815,9 @@ app=\${0%/*/*/*}
           assert.deepEqual(desktopRequests(), [])
           assert.ok(readFileSync(shown, "utf8").endsWith(message + "\n"))
           assert.ok(readFileSync(log, "utf8").endsWith(`failed: ${message}\nagent-guard-stage:host-launch\n`))
+          // Without the app's variable the output is the launcher's own: no stage lines, no coded line.
+          assert.equal(r.stdout, "")
+          assert.doesNotMatch(r.stderr, /agent-guard-error/)
         }
         console.log("ok launch gui alerts and records the failure for an incomplete OpenCode app")
 
@@ -836,6 +841,69 @@ app=\${0%/*/*/*}
         assert.deepEqual(recorded(), ["old", "1"])
         assert.deepEqual(built(), ["old"])
         console.log("ok launch gui starts the installed app unchanged when the update is declined")
+
+        // The native app's launch (AGENT_GUARD_APP=1): no dialog or window, stage lines on stdout,
+        // and the failure as a coded last line on stderr. The update follows the app's preference.
+        const appEnv = { AGENT_GUARD_APP: "1" }
+        const stages = r => r.stdout.trimEnd().split("\n")
+        const finalError = r => r.stderr.trimEnd().split("\n").at(-1)
+        install(); publish("2.4.0"); arrange("Update"); rmSync(called, { force: true })
+        r = launch(null, ["gui"], appEnv)
+        assert.equal(r.status, 0, r.stderr)
+        assert.deepEqual(stages(r), ["agent-guard-stage: opencode-found", "agent-guard-stage: opencode-update-check", "agent-guard-stage: opening"])
+        assert.deepEqual(desktopRequests(), ["/opencode-desktop-update?current=2.3.0"])
+        assert.deepEqual(recorded(), ["old", "1"])
+        assert.equal(existsSync(called), false)
+        install(); arrange("Later"); rmSync(called, { force: true })
+        r = launch(null, ["gui"], { ...appEnv, AGENT_GUARD_APP_AUTO_UPDATE: "1" })
+        assert.equal(r.status, 0, r.stderr)
+        assert.deepEqual(stages(r), ["agent-guard-stage: opencode-found", "agent-guard-stage: opencode-update-check", "agent-guard-stage: opencode-update-install", "agent-guard-stage: opening"])
+        assert.deepEqual(desktopRequests(), ["/opencode-desktop-update?current=2.3.0", "/files/opencode-desktop-mac-arm64.zip"])
+        assert.deepEqual(recorded(), ["new", "1"])
+        assert.equal(existsSync(called), false)
+        assert.equal(existsSync(shown), false)
+        assert.equal(r.stderr, "")
+        console.log("ok launch gui in the native app prints its stages, installs the app update only when told to and shows no dialog")
+
+        // A failed update, an unusable app and a running app end with one coded line and no dialog.
+        before = install(); publish("2.4.0", {}, { sha256: "0".repeat(64) }); arrange("Update"); rmSync(called, { force: true })
+        r = launch(null, ["gui"], { ...appEnv, AGENT_GUARD_APP_AUTO_UPDATE: "1" })
+        assert.equal(r.status, 1, r.stderr)
+        assert.deepEqual(stages(r), ["agent-guard-stage: opencode-found", "agent-guard-stage: opencode-update-check", "agent-guard-stage: opencode-update-install"])
+        assert.match(r.stderr, /^agent-guard: the OpenCode update failed and the app was not changed\./)
+        assert.match(finalError(r), /^agent-guard-error: update-failed: the OpenCode update failed and the app was not changed\. To update by hand, quit OpenCode and install the download from opencode\.ai\. Details: /)
+        assert.deepEqual(snapshot(app), before)
+        install(); writeFileSync(join(app, "Contents/Info.plist"), "invalid plist"); arrange("Later")
+        r = launch(null, ["gui"], appEnv)
+        assert.equal(r.status, 1, r.stderr)
+        assert.equal(r.stdout, "")
+        assert.equal(finalError(r), `agent-guard-error: other: Cannot read the executable name in ${app}/Contents/Info.plist. Reinstall OpenCode.`)
+        assert.equal(existsSync(called), false)
+        symlinkSync("/bin/sleep", join(scratch, "AgFakeApp"))
+        const incumbent = spawn(join(scratch, "AgFakeApp"), ["60"], { stdio: "ignore" })
+        try {
+          install(); arrange("Later")
+          for (let i = 0; i < 50 && spawnSync("/usr/bin/pgrep", ["-x", "AgFakeApp"]).status !== 0; i++) await new Promise(done => setTimeout(done, 100))
+          for (const [args, message] of [[[], /^OpenCode is already open\. If you opened it from Agent Guard/], [["--project", home], /^OpenCode is already open, so no dropped folder was added\./]]) {
+            r = launch(null, ["gui", ...args], appEnv)
+            assert.equal(r.status, 1, r.stderr)
+            assert.equal(r.stdout, "")
+            assert.match(finalError(r), new RegExp(`^agent-guard-error: opencode-running: ${message.source.slice(1)}`))
+          }
+        } finally { incumbent.kill() }
+        assert.equal(existsSync(called), false)
+        // The code for a missing OpenCode.app depends on what Spotlight finds on this Mac.
+        rmSync(join(home, "Applications"), { recursive: true, force: true })
+        if (launch(null, ["find-app"]).status === 0) {
+          console.log("skip launch gui in the native app without OpenCode.app: this Mac has one outside the test home")
+        } else {
+          r = launch(null, ["gui"], appEnv)
+          assert.equal(r.status, 1, r.stderr)
+          assert.equal(finalError(r), "agent-guard-error: opencode-missing: OpenCode.app not found")
+          assert.equal(existsSync(called), false)
+          console.log("ok launch gui in the native app names a missing OpenCode.app")
+        }
+        console.log("ok launch gui in the native app ends a failed update, an unreadable app and a running app with one coded line and no dialog")
 
         // Whether a session can write the app bundle: not by default, and yes under an ALLOW entry that contains it.
         const expected = verdict => ["create", "modify", "sibling", "rename"].map(name => `${name}-${verdict}`)

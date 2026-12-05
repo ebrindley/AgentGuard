@@ -187,6 +187,59 @@ else
   fail "B7 stub installer ran (exit $rc): $(<$out)"
 fi
 
+# --archive FILE installs from a local archive and its FILE.sha256 instead of downloading,
+# with the same checks; the other arguments reach the installer.
+a9=agent-guard-0.0.9.tar.gz
+rel9="$served/v0.0.9"
+local_dir="$run/local"
+/bin/mkdir -p "$local_dir"
+/bin/cp "$rel9/$a9" "$rel9/$a9.sha256" "$local_dir/"
+/bin/mv "$rel9/$a9" "$rel9/$a9.sha256" "$run/"
+text=$(<"$rel9/install.sh")
+new_home "$home" >/dev/null
+/bin/rm -f "$run/stub-args"
+/usr/bin/env HOME="$home" /bin/zsh -c "$text" install.sh --projects "$home/Projects/a b" --archive "$local_dir/$a9" --native-app > "$out" 2>&1
+rc=$?
+recorded=("${(@f)$(<"$run/stub-args" 2>/dev/null)}")
+if (( rc == 0 && $#recorded == 8 )); then
+  [[ ${recorded[4]} == --stage && ${(j:|:)recorded[6,8]} == "--projects|$home/Projects/a b|--native-app" ]] &&
+    pass "archive: installs from the local archive without a download; the other arguments reach the installer" ||
+    fail "archive: arguments: ${recorded[4,8]}"
+  [[ ${recorded[3]#self } == "$engine/stage/${recorded[5]}/tree/agent-guard-0.0.9/profiles/opencode/install.sh" ]] &&
+    pass "archive: the installer runs from the staged tree" || fail "archive: staged tree: ${recorded[3]}"
+else
+  fail "archive: install (exit $rc): $(<$out)"
+fi
+# Refused before the installer runs, naming the problem and leaving the home as it was.
+new_home "$home" >/dev/null
+before=$(listing "$home")
+refuse_archive() {  # NAME PATTERN ARGS...
+  local name=$1 pattern=$2
+  shift 2
+  /bin/rm -f "$run/stub-args"
+  /usr/bin/env HOME="$home" /bin/zsh -c "$text" install.sh "$@" > "$out" 2>&1
+  rc=$?
+  (( rc != 0 )) && /usr/bin/grep -q -- "$pattern" "$out" && [[ ! -e $run/stub-args && $(listing "$home") == "$before" && -z $(print -l "$engine/stage"/*(DN)) ]] &&
+    pass "archive: $name is refused and changes nothing" || fail "archive: $name (exit $rc): $(<$out)"
+}
+/bin/mkdir -p "$run/wrong"
+/bin/cp "$rel/$a" "$rel/$a.sha256" "$run/wrong/"
+refuse_archive 'an archive of another version' "agent-guard-0.0.1.tar.gz is not the archive of version 0.0.9" --archive "$run/wrong/$a"
+/bin/mkdir -p "$run/tampered"
+/bin/cp "$local_dir/$a9" "$local_dir/$a9.sha256" "$run/tampered/"
+print -n x >> "$run/tampered/$a9"
+refuse_archive 'an archive that does not match its checksum' "checksum mismatch for $a9" --archive "$run/tampered/$a9"
+/bin/mkdir -p "$run/nosum"
+/bin/cp "$local_dir/$a9" "$run/nosum/"
+refuse_archive 'an archive without a checksum file' "cannot read $run/nosum/$a9 and $run/nosum/$a9.sha256" --archive "$run/nosum/$a9"
+refuse_archive 'an archive that is not there' "cannot read $run/missing/$a9 and" --archive "$run/missing/$a9"
+refuse_archive 'an archive of another name' "is not the archive of version 0.0.9" --archive "$local_dir/$a9.sha256"
+/usr/bin/env HOME="$home" /bin/zsh -c "$text" install.sh --archive > "$out" 2>&1
+rc=$?
+(( rc == 2 )) && /usr/bin/grep -q 'usage: --archive FILE' "$out" && [[ $(listing "$home") == "$before" ]] &&
+  pass "archive: --archive without a file is a usage error" || fail "archive: usage error (exit $rc): $(<$out)"
+/bin/mv "$run/$a9" "$run/$a9.sha256" "$rel9/"
+
 # Inside a guard the state folder is not writable: refuse before any change.
 # Deny writes to the state folder on a fresh home, then to the whole engine folder of an existing one.
 text=$(<"$rel/install.sh")

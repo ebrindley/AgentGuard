@@ -50,6 +50,8 @@ build "$run/src-broken" 0.0.3-broken || { print -ru2 'cannot build v0.0.3-broken
 latest() { print -r -- "$1" > "$served/latest.txt" }
 
 point=
+# Extra environment for boot, such as AGENT_GUARD_APP=1.
+boot_env=()
 # boot TAG [ARGS...]: the one-liner with TAG's bootstrap, or the latest release's.
 boot() {
   local tag=$1 u text
@@ -57,7 +59,7 @@ boot() {
   u="$url/releases/download/$tag/install.sh"
   [[ $tag == latest ]] && u="$url/releases/latest/download/install.sh"
   text=$(/usr/bin/curl -fsSL "$u") || return 99
-  run_timeout 180 /usr/bin/env -i HOME="$home" PATH="$tpath" AG_TEST_POINT="$point" /bin/zsh -c "$text" install.sh "$@" < /dev/null > "$out" 2>&1
+  run_timeout 180 /usr/bin/env -i HOME="$home" PATH="$tpath" AG_TEST_POINT="$point" "${boot_env[@]}" /bin/zsh -c "$text" install.sh "$@" < /dev/null > "$out" 2>&1
 }
 # ag ARGS...: the installed agent-guard command.
 ag() {
@@ -213,6 +215,52 @@ for damage in executable signature; do
     { fail "repair app $damage (exit $rc)"; show }
 done
 restore A
+
+# --- The native app: with it installed, or with --native-app, the installer never
+# builds, replaces, removes or hashes the AppleScript applet, and with AGENT_GUARD_APP=1
+# it prints stage lines.
+label=native-app
+make_native() {
+  /bin/rm -rf "$app"
+  /bin/mkdir -p "$app/Contents/MacOS"
+  print -r -- '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleExecutable</key><string>AgentGuard</string><key>AGNativeApp</key><true/></dict></plist>' > "$app/Contents/Info.plist"
+  print -r -- '#!/bin/sh' > "$app/Contents/MacOS/AgentGuard"
+  /bin/chmod 755 "$app/Contents/MacOS/AgentGuard"
+}
+native_tree() { /usr/bin/find "$app" -type f -exec /usr/bin/shasum -a 256 {} + | /usr/bin/sort }
+make_native
+native=$(native_tree)
+boot_env=(AGENT_GUARD_APP=1)
+point= boot v0.0.2
+rc=$?
+boot_env=()
+(( rc == 0 )) && [[ $(stamp_version) == 0.0.2 && $(native_tree) == "$native" ]] && pass 'an update leaves an installed native app as it was' ||
+  { fail "update over a native app (exit $rc)"; show }
+/usr/bin/jq -e --arg a "$app/" '.app_inputs == "native" and ([.files | keys[] | select(startswith($a))] | length == 0)' "$state/stamp.json" >/dev/null &&
+  pass "the stamp records the native app and hashes none of its files" || fail 'the stamp and the native app'
+[[ $(/usr/bin/grep '^agent-guard-stage:' "$out") == $'agent-guard-stage: prepare\nagent-guard-stage: assemble\nagent-guard-stage: selftest\nagent-guard-stage: switch\nagent-guard-stage: verify\nagent-guard-stage: finish' ]] &&
+  pass 'with AGENT_GUARD_APP=1 the installer prints its stages in order' || { fail 'stage lines'; show }
+point= ag version
+rc=$?
+(( rc == 0 )) && pass 'agent-guard version finds no drift with the native app installed' || { fail "version (exit $rc)"; show }
+point= ag doctor
+rc=$?
+(( rc == 0 )) && pass 'the doctor accepts the native app' || { fail "doctor (exit $rc)"; show }
+point= boot v0.0.2
+rc=$?
+(( rc == 0 )) && [[ $(native_tree) == "$native" ]] && ! /usr/bin/grep -q '^agent-guard-stage:' "$out" &&
+  pass 'without the variable the installer prints no stage lines, and still leaves the native app as it was' || { fail "rerun over a native app (exit $rc)"; show }
+/bin/rm -rf "$app"
+point= boot v0.0.2 --native-app
+rc=$?
+(( rc == 0 )) && [[ ! -e $app && $(/usr/bin/jq -r .app_inputs "$state/stamp.json") == native ]] &&
+  pass '--native-app installs without building the applet' || { fail "--native-app (exit $rc)"; show }
+point= boot v0.0.2
+rc=$?
+(( rc == 0 )) && ! /usr/bin/plutil -extract AGNativeApp raw "$app/Contents/Info.plist" >/dev/null 2>&1 && [[ $(/usr/bin/jq -r .app_inputs "$state/stamp.json") != native ]] &&
+  /usr/bin/codesign --verify --strict "$app" 2>/dev/null && pass 'without either, the applet is built as before' || { fail "applet after the native app (exit $rc)"; show }
+restore A
+[[ ${1:-} != native-app ]] || finish
 
 # --- --projects on a regular Guard List, then on one that is a link into dotfiles
 # (mode 600): the link stays, and its target gets the entry and keeps its mode.

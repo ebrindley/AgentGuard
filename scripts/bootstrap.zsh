@@ -1,6 +1,8 @@
 #!/bin/zsh
 # Agent Guard bootstrap, published as the release asset install.sh:
 #   /bin/zsh -c "$(/usr/bin/curl -fsSL https://github.com/ebrindley/AgentGuard/releases/latest/download/install.sh)" install.sh [args]
+# With --archive FILE the archive FILE and its checksum file FILE.sha256 are used in
+# place of the download; every other argument goes to the installer.
 # scripts/release.sh fills in the tag, the version and the account lookup.
 # Everything runs inside agent_guard_bootstrap, called in a brace group on the
 # last line: text cut off anywhere, even inside that line, fails to parse and runs nothing.
@@ -10,8 +12,19 @@ agent_guard_bootstrap() {
   local tag='@TAG@' version='@VERSION@'
   local repo='https://github.com/ebrindley/AgentGuard'; local -a curl_proto=(--proto '=https' --proto-redir '=https')
   local home= engine= state= stage= txn= a= f= url= err= eperm= owner= me= want= got= sums=
-  local -a field left
+  local -a field left rest
+  local src=
   integer fresh=0 locked=0 adopted=0 tries=0
+
+  while (( $# )); do
+    case $1 in
+      (--archive)
+        (( $# >= 2 )) && [[ -n $2 ]] || { print -ru2 -- 'Agent Guard: usage: --archive FILE'; exit 2 }
+        src=${2:A}; shift 2 ;;
+      (*) rest+=("$1"); shift ;;
+    esac
+  done
+  set -- "${rest[@]}"
 
   # Removes what this run created, then exits. An engine folder this run created
   # is first renamed to a name only this run uses, while the lock inside it is
@@ -130,10 +143,19 @@ agent_guard_bootstrap() {
   stage="$engine/stage/$txn"
   a="agent-guard-$version.tar.gz"
   /bin/mkdir -p -m 700 -- "$stage/dl" "$stage/tree" || die "cannot create $stage"
-  for f in $a $a.sha256; do
-    url="$repo/releases/download/$tag/$f"
-    /usr/bin/curl -q -fsSL $curl_proto --connect-timeout 30 --speed-limit 1024 --speed-time 60 -o "$stage/dl/$f" -- "$url" || die "download failed (curl $?): $url"
-  done
+  if [[ -n $src ]]; then
+    # Copied into the stage first, so what is verified is what is unpacked.
+    [[ ${src:t} == "$a" ]] || die "${src:t} is not the archive of version $version ($a)"
+    [[ -f $src && -f $src.sha256 ]] || die "cannot read $src and $src.sha256"
+    for f in $a $a.sha256; do
+      /bin/cp -- "${src:h}/$f" "$stage/dl/$f" || die "cannot copy ${src:h}/$f"
+    done
+  else
+    for f in $a $a.sha256; do
+      url="$repo/releases/download/$tag/$f"
+      /usr/bin/curl -q -fsSL $curl_proto --connect-timeout 30 --speed-limit 1024 --speed-time 60 -o "$stage/dl/$f" -- "$url" || die "download failed (curl $?): $url"
+    done
+  fi
   test_point after-download || die "stopped at after-download"
 
   # Field by field: shasum -c would take the file name from the checksum file.

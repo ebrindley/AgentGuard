@@ -6,6 +6,12 @@
 test_point() { : }
 
 ag_say() { print -r -- "$*" }
+# The native app starts the installer with AGENT_GUARD_APP=1 and reads these
+# lines from its output (docs/DESIGN.md section 6, The app protocol).
+ag_stage_line() {
+  if [[ ${AGENT_GUARD_APP:-} == 1 ]]; then print -r -- "agent-guard-stage: $1"; fi
+  return 0
+}
 ag_warn() { print -ru2 -- "warning: $*" }
 ag_err() { print -ru2 -- "Agent Guard: $*" }
 
@@ -872,6 +878,16 @@ ag_app_usage_keys() {
 }
 ag_app_usage_text() { REPLY='OpenCode asked for this while running inside Agent Guard. Agent Guard does not use it itself.' }
 
+# True when the native app is the app: the --native-app option was given, or
+# ~/Applications/Agent Guard.app is a native build (it has the AgentGuard
+# executable and AGNativeApp true). The AppleScript applet below is then never
+# built, replaced, removed or checked.
+ag_app_native() {
+  (( ${ag_native_app:-0} )) && return 0
+  [[ -x $app/Contents/MacOS/AgentGuard && ! -L $app ]] &&
+    [[ $(/usr/bin/plutil -extract AGNativeApp raw "$app/Contents/Info.plist" 2>/dev/null) == true ]]
+}
+
 ag_app_valid() {
   local bundle=$1 executable
   executable=$(/usr/bin/plutil -extract CFBundleExecutable raw "$bundle/Contents/Info.plist" 2>/dev/null) &&
@@ -881,6 +897,10 @@ ag_app_valid() {
 
 ag_app_decide() {
   local icon="$ag_tree/profiles/opencode/assets/AgentGuard.icns" ents="$ag_tree/profiles/opencode/assets/AgentGuard.entitlements" s old=
+  if ag_app_native; then
+    ag_app_rebuild=0 ag_app_inputs=native
+    return 0
+  fi
   [[ -f $ents ]] || { ag_err "the release has no $ents"; return 1 }
   ag_app_script
   s=$( { print -r -- "$REPLY"; print -r -- "$bundle_id"; ag_app_usage_text; print -r -- "$REPLY"
@@ -1136,7 +1156,7 @@ undo_rulejson() {
 # place; between them there is no app (test point app-gap).
 do_app() {
   local staged="$ag_tstage/Agent Guard.app" b="$txn_dir/backup/app" old
-  if (( ! ag_app_rebuild )); then test_point app; return; fi
+  if (( ! ag_app_rebuild )) || ag_app_native; then test_point app; return; fi
   ag_jlast app
   [[ $REPLY == done ]] && return 0
   if [[ -z $REPLY ]]; then
@@ -1161,6 +1181,7 @@ do_app() {
 
 undo_app() {
   local staged="$ag_tstage/Agent Guard.app" b="$txn_dir/backup/app" old
+  ag_app_native && return 0
   ag_jlast app
   [[ $REPLY == (begun|done) ]] || return 0
   ag_jfind app begun
@@ -1438,8 +1459,13 @@ ag_stamp_write() {
   local out="$ag_tstage/stamp.json" rel="$engine/releases/$ag_rid_new" sums links harnesses h m
   local -a files kv
   test_point stamp || return 1
-  ag_app_valid "$app" || { ag_err "cannot stamp $app: its executable is missing or its signature is invalid"; return 1 }
-  files=("$rel"/**/*(.DN) "$app"/**/*(.DN))
+  # The native app updates itself and is signed by its own identity, so the stamp does not hash it.
+  if ag_app_native; then
+    files=("$rel"/**/*(.DN))
+  else
+    ag_app_valid "$app" || { ag_err "cannot stamp $app: its executable is missing or its signature is invalid"; return 1 }
+    files=("$rel"/**/*(.DN) "$app"/**/*(.DN))
+  fi
   for h in $ag_harnesses; do reply=(); ag_hook_opt h $h files; files+=("${reply[@]}"); done
   sums=$(/usr/bin/shasum -a 256 -- $files) || return 1
   kv=("$engine/current" "$(/usr/bin/readlink -- "$engine/current")" "$engine/bin" "$(/usr/bin/readlink -- "$engine/bin")")
@@ -1620,6 +1646,7 @@ ag_checkout_main() {
 ag_txn_run() {
   local m
   ag_phase=prep
+  ag_stage_line prepare
   ag_app_decide || ag_abort
   ag_new_rid
   ag_rid_new=$REPLY
@@ -1631,6 +1658,7 @@ ag_txn_run() {
   test_point txn-open || ag_abort 'stopped at txn-open'
   ag_say "engine: $engine (release $ag_rid_new)"
   [[ -n $ag_source ]] && ag_hook_opt m $ag_source begin
+  ag_stage_line assemble
   ag_assemble || ag_abort "cannot assemble release $ag_rid_new"
   test_point assemble || ag_abort 'stopped at assemble'
   ag_build || ag_abort 'cannot build the release files'
@@ -1641,6 +1669,7 @@ ag_txn_run() {
   test_point list || ag_abort 'stopped at list'
   ag_do_actions staged || ag_abort
   test_point import || ag_abort 'stopped at import'
+  ag_stage_line selftest
   ag_selftest_staged || ag_abort 'the staged release failed its self-test; the installed version is unchanged'
   test_point selftest-staged || ag_abort 'stopped at selftest-staged'
   # The list prompt can take minutes: the harness may have been started meanwhile.
@@ -1648,10 +1677,13 @@ ag_txn_run() {
 
   ag_phase=switch
   (( ${ag_update:-0} )) && ag_say 'Installing update…'
+  ag_stage_line switch
   ag_switch || ag_abort 'the switch failed'
+  ag_stage_line verify
   ag_gate || ag_abort 'the checks after the switch failed'
   ag_stamp_write || ag_abort "cannot write $stamp"
   ag_phase=committed
+  ag_stage_line finish
   if ! ag_keep; then
     ag_err "cannot keep what the transaction replaced; $txn_dir is kept and the next run finishes it"
     ag_unlock
@@ -1674,12 +1706,13 @@ ag_install_main() {
   local w m
   ag_txn=$1
   shift
-  ag_gui=0 ag_projects= ag_update=0 ag_no_prompt=0 ag_restore_edit_permissions=0 ag_approval_preference=
+  ag_gui=0 ag_projects= ag_update=0 ag_no_prompt=0 ag_restore_edit_permissions=0 ag_approval_preference= ag_native_app=0
   while (( $# )); do
     case $1 in
       (--gui) ag_gui=1 ;;
       (--update) ag_update=1 ;;
       (--no-prompt) ag_no_prompt=1 ;;
+      (--native-app) ag_native_app=1 ;;
       (--restore-edit-permissions) ag_restore_edit_permissions=1 ;;
       (--approval-preference)
         (( $# >= 2 )) && [[ $2 == (auto|host) ]] || { ag_err 'usage: --approval-preference auto|host'; exit 2 }
@@ -1689,6 +1722,8 @@ ag_install_main() {
     esac
     shift
   done
+  # The app asks nothing through osascript; it shows the installer's output itself.
+  [[ ${AGENT_GUARD_APP:-} != 1 ]] || ag_no_prompt=1
   ag_tools || exit 1
   ag_init || exit 1
   ag_phase=prep ag_stage=
