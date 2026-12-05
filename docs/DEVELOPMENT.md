@@ -245,7 +245,7 @@ Only the two product path names are normalized, and the recorded differences in
 `test/fixtures/differences/` are applied: step 5 adds the rule that protects
 OpenCode Guard's engine folder, and step 7 the rules for OpenCode's package
 stores, `bin` folder and model catalog. The original source commit is
-`9242c1ad45c895efd63e903e1b27d7bab53620ad`; the bundled cc-safety-net is currently 2.9.0.
+`9242c1ad45c895efd63e903e1b27d7bab53620ad`; the bundled cc-safety-net is currently 2.9.1.
 
 `node test/grok-checker.mjs` sends shell events directly to the Grok hook using a
 session policy fixture. The native Grok 1.0.97 Agent Client Protocol observation
