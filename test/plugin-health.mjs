@@ -50,12 +50,10 @@ fs.copyFileSync(['../../engine/checker', '../../checker'].map(d => join(dirname(
 fs.mkdirSync(join(directory, 'repo/.git'), { recursive: true });
 fs.mkdirSync(join(checker, 'rules'), { recursive: true });
 fs.writeFileSync(join(checker, 'rules/rule.json'), '{}');
-// The native app, found by its executable and the AGNativeApp key in its Info.plist.
+// The native app is found by its executable name; the AppleScript app's is "applet".
 if (name === 'native-app' || name === 'native-app-off') {
-  const contents = join(home, 'Applications/Agent Guard.app/Contents');
-  fs.mkdirSync(join(contents, 'MacOS'), { recursive: true });
-  fs.writeFileSync(join(contents, 'MacOS/AgentGuard'), '');
-  fs.writeFileSync(join(contents, 'Info.plist'), `<?xml version="1.0"?><plist version="1.0"><dict><key>AGNativeApp</key><${name === 'native-app' ? 'true' : 'false'}/></dict></plist>`);
+  fs.mkdirSync(join(home, 'Applications/Agent Guard.app/Contents/MacOS'), { recursive: true });
+  fs.writeFileSync(join(home, 'Applications/Agent Guard.app/Contents/MacOS', name === 'native-app' ? 'AgentGuard' : 'applet'), '');
 }
 const deniedRoot = join(directory, 'private');
 const denied = join(deniedRoot, marker);
@@ -64,7 +62,7 @@ const envFile = join(directory, '.env');
 const unrelated = join(home, marker + '-unclassified');
 const protectedFile = join(home, '.cc-safety-net', marker);
 if (name !== 'rules-missing') fs.writeFileSync(join(state, 'rules.json'), JSON.stringify({
-  allow: [directory], readonly: [], deny: [deniedRoot], skills: [], configs: [], protected: [], credentials: [join(home, '.ssh')], checker, preparationStatus: 'ready',
+  allow: [directory], readonly: [], deny: name === 'native-app' ? [deniedRoot, join(home, '.ssh')] : [deniedRoot], skills: [], configs: [], protected: [], credentials: [join(home, '.ssh')], checker, preparationStatus: 'ready',
 }));
 let net = 'export default { server: async () => ({ "tool.execute.before": async (_info, output) => { if(output.args?.command?.includes("FAIL-RULE")) throw new Error("BLOCKED by CC Safety Net\\n\\nReason: CC Safety Net refused\\nRule: custom.agent-guard-git/hooks-path\\n"); if(output.args?.command?.includes("FAIL-MIXED")) throw new Error("BLOCKED by CC Safety Net\\n\\nReason: [My_Rules/No_Force] refused\\n\\nRule: custom.My_Rules/No_Force\\n"); if(output.args?.command?.includes("FAIL-CLOSED")) throw new Error("blocked\\nRule: analysis.failed-closed\\n"); if(output.args?.command?.includes("FAIL-NET")) throw Object.assign(new Error("' + marker + '"), { code: "ENAMETOOLONG" }); } }) };';
 if (name === 'engine-import') net = 'throw new Error("' + marker + '");';
@@ -210,6 +208,9 @@ if (ready) {
     [{ filePath: join(home, 'Documents/elsewhere.txt') }, 'write', /is not writable\. Add it under ALLOW in ~\/Agent Guard\/Guard List\.txt, then relaunch\./],
   ]) await assert.rejects(before({ tool }, { args }), error =>
     ending.test(error.message) && error.message.endsWith(accessStep) === (name === 'native-app'));
+  // A path under a fixed protection gets no Access hint even when the list also denies it.
+  if (name === 'native-app') await assert.rejects(before({ tool: 'read' }, { args: { filePath: credentialFile } }), error =>
+    /is in the DENY list/.test(error.message) && !error.message.includes('Access'));
   // Decision D18: a command that deletes a repository below its folder needs the
   // user's approval. V1 has no request to raise, so it refuses.
   const remove = () => before({ tool: 'bash', sessionID: 'ses_fixture' }, { args: { command: 'rm DELETE-REPO repo\nprintf "%s" "\u001b\u202e"' } });
@@ -246,13 +247,13 @@ if (ready) {
   await assert.rejects(before({ tool: 'read' }, { args: { filePath: unrelated } }), { code: 'EPERM' });
   await assert.rejects(before({ tool: 'write' }, { args: { filePath: protectedFile } }), /protected \(~\/\.cc-safety-net\).*cannot be unlocked from the Guard List/);
   // Fixed credential and .env protections are explained, not raw EPERM.
-  await assert.rejects(before({ tool: 'read' }, { args: { filePath: credentialFile } }), /fixed Agent Guard protection \(~\/\.ssh is a credential path\)/);
+  if (name !== 'native-app') await assert.rejects(before({ tool: 'read' }, { args: { filePath: credentialFile } }), /fixed Agent Guard protection \(~\/\.ssh is a credential path\)/);
   await assert.rejects(before({ tool: 'read' }, { args: { filePath: envFile } }), /fixed Agent Guard protection \(\.env files are blocked/);
   await before({ tool: 'write' }, { args: { filePath: join(directory, '.env.EXAMPLE') } });
   await assert.rejects(before({ tool: 'bash' }, { args: { command: 'API-DENY', workdir: home } }), new RegExp(marker));
   assert.equal(health.safetyNet.gitRuleCheck, 'passed');
   assert.deepEqual(health.roots.allow, [directory]);
-  assert.deepEqual(health.roots.deny, [deniedRoot]);
+  assert.deepEqual(health.roots.deny, name === 'native-app' ? [deniedRoot, join(home, '.ssh')] : [deniedRoot]);
   assert.ok(health.roots.protected.includes(join(home, '.cc-safety-net')));
   // An analysis failure is reported as one, without the checker's raw error text.
   await assert.rejects(before({ tool: 'bash' }, { args: { command: 'FAIL-NET' } }), error =>

@@ -29,15 +29,9 @@ const SANDBOX_NOTE = "Agent Guard: this session runs in Agent Guard's sandbox, w
 const SANDBOX_ALLOW_APP = "The user can allow a folder by opening Agent Guard and choosing Access, or run the command in a terminal outside Agent Guard."
 const SANDBOX_ALLOW_LIST = `The user can allow a folder in ${LIST}, then relaunch, or run the command in a terminal outside Agent Guard.`
 const ALLOW_IN_APP = "To allow it, open Agent Guard and choose Access."
-// The native app is installed when its executable exists and its Info.plist sets
-// AGNativeApp true. The plist is read as text; a binary plist counts as absent.
-const NATIVE_APP = join(HOME, "Applications/Agent Guard.app/Contents")
-const nativeAppInstalled = () => {
-  try {
-    if (!existsSync(join(NATIVE_APP, "MacOS/AgentGuard"))) return false
-    return /<key>AGNativeApp<\/key>\s*<true\s*\/>/.test(readFileSync(join(NATIVE_APP, "Info.plist"), "utf8").slice(0, 1 << 20))
-  } catch { return false }
-}
+// The native app is installed when its executable exists; the older AppleScript
+// app's executable is named "applet".
+const nativeAppInstalled = () => existsSync(join(HOME, "Applications/Agent Guard.app/Contents/MacOS/AgentGuard"))
 // Decision D18: deleting a whole repository needs the user's approval. An answer
 // that comes back sooner than a person can read the request is a client approving
 // by itself (opencode run --auto), which the plugin cannot otherwise see.
@@ -340,7 +334,9 @@ async function guard(input) {
   // Looked up on first use, once per session.
   let nativeApp
   const nativeAppPresent = () => nativeApp ??= nativeAppInstalled()
-  const guardListMessage = text => nativeAppPresent() ? `${text} ${ALLOW_IN_APP}` : text
+  // A path under a fixed protection stays blocked whatever the Guard List says, so
+  // Access cannot unblock it and the hint is left off.
+  const guardListMessage = (text, p) => nativeAppPresent() && !fixedProtection(p) && !protectedRoot(p) ? `${text} ${ALLOW_IN_APP}` : text
   const refuse = (tool, message, stage, code, remediation, ruleId = "unattributed", errno = "unknown") => {
     recordEvent({ layer: "guard", stage, code, remediation, ruleId, errno, tool: toolClass(tool) })
     throw new Error(message)
@@ -377,7 +373,7 @@ async function guard(input) {
       // access or asserts that EPERM, by itself, establishes a Seatbelt denial.
       if (["EPERM", "EACCES"].includes(errno)) {
         if (rules?.deny.some(r => under(lexical, r)))
-          refuse(tool, guardListMessage(`Agent Guard: ${raw} is in the DENY list (${LIST}).`), "path-resolve", "path-denied", "review-guard-list", "guard.path.deny", errno)
+          refuse(tool, guardListMessage(`Agent Guard: ${raw} is in the DENY list (${LIST}).`, lexical), "path-resolve", "path-denied", "review-guard-list", "guard.path.deny", errno)
         const root = toolClass(tool) === "write" ? protectedRoot(lexical) : null
         if (root)
           refuse(tool, protectedMessage(raw, root), "path-resolve", "path-protected", "review-policy", "guard.path.protected", errno)
@@ -403,7 +399,7 @@ async function guard(input) {
     const p = target(raw, tool)
     if (scope(p) !== "deny") return
     const shown = resolve(directory, raw.replace(/^~(?=\/|$)/, HOME)) === p ? raw : `${raw} (resolves to ${p})`
-    refuse(tool, guardListMessage(`Agent Guard: ${shown} is in the DENY list (${LIST}).`), "path-read", "path-denied", "review-guard-list", "guard.path.deny")
+    refuse(tool, guardListMessage(`Agent Guard: ${shown} is in the DENY list (${LIST}).`, p), "path-read", "path-denied", "review-guard-list", "guard.path.deny")
   }
 
   const checkWrite = (raw, tool) => {
@@ -417,12 +413,12 @@ async function guard(input) {
       refuse(tool, fixedMessage(p, fixed), "path-write", "path-protected", "none", "guard.path.protected")
     if (!rules) refuse(tool, "Agent Guard: rules unavailable; relaunch OpenCode.", "tool-hook", "rules-unavailable", "relaunch")
     const kind = scope(p)
-    if (kind === "deny") refuse(tool, guardListMessage(`Agent Guard: ${p} is in the DENY list (${LIST}).`), "path-write", "path-denied", "review-guard-list", "guard.path.deny")
+    if (kind === "deny") refuse(tool, guardListMessage(`Agent Guard: ${p} is in the DENY list (${LIST}).`, p), "path-write", "path-denied", "review-guard-list", "guard.path.deny")
     if (kind === "allow" || (kind === "none" && [...temps, ...rules.skills, ...(rules.writable ?? [])].some(r => under(p, r)))) return
     const advice = kind === "readonly"
       ? `is under READ ONLY in ${LIST}. Remove or narrow that entry to make it writable, then relaunch.`
       : `is not writable. Add it under ALLOW in ${LIST}, then relaunch.`
-    refuse(tool, guardListMessage(`Agent Guard: ${p} ${advice}`), "path-write", "path-not-writable", "review-guard-list", kind === "readonly" ? "guard.path.readonly" : "guard.path.unlisted")
+    refuse(tool, guardListMessage(`Agent Guard: ${p} ${advice}`, p), "path-write", "path-not-writable", "review-guard-list", kind === "readonly" ? "guard.path.readonly" : "guard.path.unlisted")
   }
   // The command passed the checker and would delete a repository below the folder
   // it runs in. The host asks the user where it can; anywhere else it is refused.

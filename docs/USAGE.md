@@ -424,10 +424,13 @@ comes first, and the earlier content stays above it. The full list of
 essential folders is in [the security policy](../SECURITY.md#opencode-1).
 
 When OpenCode refuses a path because of a DENY or READ ONLY entry, or because the
-path is not under ALLOW, the message names the Guard List. When the Agent Guard
-app is installed in `~/Applications`, it also ends with "To allow it, open Agent
-Guard and choose Access." The plugin checks for the app once per session. The
-message is advice; the agent has no way to change the list.
+path is not under ALLOW, the message names the Guard List. When the native Agent
+Guard app is installed in `~/Applications` (not the older AppleScript app), it
+also ends with "To allow it, open Agent Guard and choose Access." The hint is
+left off for a path under a fixed protection, such as credential paths, `.env`
+files and Agent Guard's own files, which Access cannot unblock. The plugin
+checks for the app once per session. The message is advice; the agent has no way
+to change the list.
 
 A shell command whose output contains `Operation not permitted` gets one added
 note: Agent Guard's sandbox may have blocked the path, the agent should not retry
