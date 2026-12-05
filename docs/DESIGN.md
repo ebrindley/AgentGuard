@@ -85,7 +85,7 @@ Install layout as built:
   bin     -> current/bin                              the folder the PATH blocks name
   releases/<rid>/                                     rid = <version>-<UTC yyyymmddTHHMMSSZ>, e.g. 0.2.0-20261001T120000Z
     VERSION  COMMIT  LICENSE  RELEASE                 RELEASE holds <rid>; COMMIT is "checkout" from a checkout without one
-    launch  profile.sb  account.zsh  lookup.zsh  install.sh  uninstall.sh
+    launch  profile.sb  account.zsh  lookup.zsh  detect.zsh  install.sh  uninstall.sh
     bin/opencode  bin/opencode-gui  bin/agent-guard
     profiles/opencode/{harness.zsh,hooks.zsh,protected.sb,plugin.js,templates/,assets/}
     profiles/opencode/check-config/opencode/          .gitignore and plugins/agent-guard.js -> ../../../plugin.js
