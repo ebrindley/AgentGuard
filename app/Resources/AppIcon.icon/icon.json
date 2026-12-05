@@ -1,0 +1,31 @@
+{
+  "fill": {
+    "linear-gradient": [
+      "srgb:0.16212,0.18330,0.22959,1.00000",
+      "srgb:0.03788,0.04415,0.06061,1.00000"
+    ],
+    "orientation": {
+      "start": { "x": 0.5, "y": 0 },
+      "stop": { "x": 0.5, "y": 1 }
+    }
+  },
+  "groups": [
+    {
+      "name": "Shield",
+      "layers": [
+        {
+          "name": "shield",
+          "image-name": "shield.png",
+          "glass": false
+        }
+      ],
+      "shadow": { "kind": "none", "opacity": 0 },
+      "specular": false,
+      "translucency": { "enabled": false, "value": 0 }
+    }
+  ],
+  "supported-platforms": {
+    "circles": ["watchOS"],
+    "squares": "shared"
+  }
+}
