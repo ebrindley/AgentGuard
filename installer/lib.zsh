@@ -909,11 +909,11 @@ ag_new_rid() {
 # P4: the release folder, in the runtime layout, then renamed into releases/<rid>.
 ag_assemble() {
   local r="$ag_stage/release" t=$ag_tree p="$ag_tree/profiles/opencode" f
-  local -a zsh_files=(launch account.zsh lookup.zsh updates.zsh install.sh uninstall.sh bin/opencode bin/opencode-gui bin/agent-guard
+  local -a zsh_files=(launch account.zsh lookup.zsh guard-list.zsh updates.zsh install.sh uninstall.sh bin/opencode bin/opencode-gui bin/agent-guard
                       profiles/opencode/harness.zsh profiles/opencode/hooks.zsh profiles/opencode/runtime.zsh)
   /bin/rm -rf -- "$r"
   /bin/mkdir -p -- "$r/bin" "$r/profiles/opencode/check-config/opencode/plugins" "$engine/releases" || return 1
-  /bin/cp -- "$t/engine/launch" "$t/engine/profile.sb" "$t/engine/account.zsh" "$t/engine/lookup.zsh" "$t/engine/updates.zsh" "$p/install.sh" "$p/uninstall.sh" \
+  /bin/cp -- "$t/engine/launch" "$t/engine/profile.sb" "$t/engine/account.zsh" "$t/engine/lookup.zsh" "$t/engine/guard-list.zsh" "$t/engine/updates.zsh" "$p/install.sh" "$p/uninstall.sh" \
     "$t/LICENSE" "$t/VERSION" "$r/" || return 1
   print -r -- "$ag_commit" > "$r/COMMIT" && print -r -- "$ag_rid_new" > "$r/RELEASE" || return 1
   /bin/cp -- "$p/opencode" "$p/opencode-gui" "$t/engine/agent-guard" "$r/bin/" || return 1
