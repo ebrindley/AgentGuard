@@ -161,6 +161,7 @@ are documented in [operations](docs/OPERATIONS.md#commands).
 
 - [User guide](docs/USAGE.md): configuration and agent-specific usage.
 - [Operations](docs/OPERATIONS.md): installation, migrations, diagnostics and recovery.
+- [App](docs/APP.md): the native app, its update checks and how to build it.
 - [Development](docs/DEVELOPMENT.md): tests and release building.
 - [Security policy](SECURITY.md): full boundaries, limitations and private reporting.
 - [Threat model](docs/THREAT-MODEL.md): trust assumptions and the damage classes the guard addresses.

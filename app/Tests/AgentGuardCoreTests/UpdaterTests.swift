@@ -1,0 +1,143 @@
+import Foundation
+import Testing
+@testable import AgentGuardCore
+
+@Suite struct UpdaterTests {
+    @Test func requirementStringIsExact() {
+        #expect(SelfUpdate.requirement(teamID: "ABCDE12345")
+            == #"anchor apple generic and identifier "io.github.ebrindley.agentguard" and certificate leaf[subject.OU] = "ABCDE12345""#)
+    }
+
+    @Test func requirementRejectsAnythingButATeamID() {
+        #expect(SelfUpdate.requirement(teamID: "") == nil)
+        #expect(SelfUpdate.requirement(teamID: "abcde12345") == nil)
+        #expect(SelfUpdate.requirement(teamID: "ABCDE1234") == nil)
+        #expect(SelfUpdate.requirement(teamID: "ABCDE123456") == nil)
+        #expect(SelfUpdate.requirement(teamID: #"ABCDE1234" or anchor apple"#) == nil)
+        #expect(SelfUpdate.requirement(teamID: "ABCDE1234\n") == nil)
+    }
+
+    @Test func assetURLs() {
+        #expect(SelfUpdate.zipURL(version: "2026.12.5")?.absoluteString
+            == "https://github.com/ebrindley/AgentGuard/releases/download/v2026.12.5/Agent-Guard-2026.12.5.zip")
+        #expect(SelfUpdate.checksumURL(version: "v2026.12.5.1")?.absoluteString
+            == "https://github.com/ebrindley/AgentGuard/releases/download/v2026.12.5.1/Agent-Guard-2026.12.5.1.zip.sha256")
+        #expect(SelfUpdate.zipURL(version: "1.0/../../x") == nil)
+        #expect(SelfUpdate.zipURL(version: "1.0-rc1") == nil)
+        #expect(SelfUpdate.zipURL(version: "") == nil)
+    }
+
+    @Test func checksumParsing() {
+        let hash = String(repeating: "ab", count: 32)
+        #expect(SelfUpdate.parseChecksum("\(hash)  Agent-Guard-1.0.0.zip\n") == hash)
+        #expect(SelfUpdate.parseChecksum(hash.uppercased()) == hash)
+        #expect(SelfUpdate.parseChecksum("") == nil)
+        #expect(SelfUpdate.parseChecksum("zz" + hash.dropFirst(2)) == nil)
+        #expect(SelfUpdate.parseChecksum(String(hash.dropFirst(2))) == nil)
+        #expect(SelfUpdate.parseChecksum("<html>not found</html>") == nil)
+    }
+
+    @Test func sha256OfAFile() throws {
+        let file = FileManager.default.temporaryDirectory.appending(path: "ag-sha-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try Data("abc".utf8).write(to: file)
+        #expect(try SelfUpdate.sha256Hex(of: file) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+        try Data().write(to: file)
+        #expect(try SelfUpdate.sha256Hex(of: file) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
+    }
+
+    @Test func unpackedAppChecks() throws {
+        let app = FileManager.default.temporaryDirectory.appending(path: "ag-app-\(UUID().uuidString)/Agent Guard.app")
+        try FileManager.default.createDirectory(at: app.appending(path: "Contents"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: app.deletingLastPathComponent()) }
+        func write(id: String, version: String) throws {
+            let plist: [String: Any] = ["CFBundleIdentifier": id, "CFBundleShortVersionString": version]
+            try (plist as NSDictionary).write(to: app.appending(path: "Contents/Info.plist"))
+        }
+        try write(id: AppPaths.bundleID, version: "2.0.0")
+        try SelfUpdate.validateUnpacked(app, expectedVersion: "2.0.0", current: "1.0.0")
+        #expect(throws: SelfUpdate.Failure.notNewer) { try SelfUpdate.validateUnpacked(app, expectedVersion: "2.0.0", current: "2.0.0") }
+        #expect(throws: SelfUpdate.Failure.notNewer) { try SelfUpdate.validateUnpacked(app, expectedVersion: "2.0.0", current: "3.0.0") }
+        #expect(throws: SelfUpdate.Failure.badArchive("wrong version")) { try SelfUpdate.validateUnpacked(app, expectedVersion: "2.0.1", current: "1.0.0") }
+        try write(id: "com.example.other", version: "2.0.0")
+        #expect(throws: SelfUpdate.Failure.badArchive("wrong bundle ID")) { try SelfUpdate.validateUnpacked(app, expectedVersion: "2.0.0", current: "1.0.0") }
+    }
+
+    @Test func anUnsignedAppFailsTheSignatureCheck() throws {
+        let app = FileManager.default.temporaryDirectory.appending(path: "ag-unsigned-\(UUID().uuidString)/Agent Guard.app")
+        try FileManager.default.createDirectory(at: app.appending(path: "Contents/MacOS"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: app.deletingLastPathComponent()) }
+        let plist: [String: Any] = ["CFBundleIdentifier": AppPaths.bundleID, "CFBundleExecutable": "AgentGuard", "CFBundlePackageType": "APPL"]
+        try (plist as NSDictionary).write(to: app.appending(path: "Contents/Info.plist"))
+        try Data("x".utf8).write(to: app.appending(path: "Contents/MacOS/AgentGuard"))
+        let requirement = try #require(SelfUpdate.requirement(teamID: "ABCDE12345"))
+        #expect(throws: SelfUpdate.Failure.self) { try SelfUpdate.verifySignature(of: app, requirement: requirement) }
+    }
+
+    @Test func installRefusesInvalidInputs() async {
+        let bundle = FileManager.default.temporaryDirectory.appending(path: "Agent Guard.app")
+        await #expect(throws: SelfUpdate.Failure.invalidInput("the version is not valid")) {
+            try await SelfUpdate.install(version: "x", teamID: "ABCDE12345", replacing: bundle, currentVersion: "1.0.0")
+        }
+        await #expect(throws: SelfUpdate.Failure.invalidInput("the Team ID is not valid")) {
+            try await SelfUpdate.install(version: "1.0.1", teamID: "", replacing: bundle, currentVersion: "1.0.0")
+        }
+    }
+
+    private func makeApp(at app: URL, sign: Bool) async throws {
+        let fm = FileManager.default
+        try fm.createDirectory(at: app.appending(path: "Contents/MacOS"), withIntermediateDirectories: true)
+        let plist: [String: Any] = ["CFBundleIdentifier": AppPaths.bundleID, "CFBundleExecutable": "AgentGuard", "CFBundlePackageType": "APPL"]
+        try (plist as NSDictionary).write(to: app.appending(path: "Contents/Info.plist"))
+        try fm.copyItem(at: URL(fileURLWithPath: "/usr/bin/true"), to: app.appending(path: "Contents/MacOS/AgentGuard"))
+        if sign {
+            let result = try await ProcessRunner.run(URL(fileURLWithPath: "/usr/bin/codesign"), ["--force", "--sign", "-", app.path])
+            #expect(result.status == 0)
+        }
+    }
+
+    @Test func moverCopiesASignedAppAndReplacesAnOldOne() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "ag-move-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appending(path: "dmg/Agent Guard.app")
+        let destination = root.appending(path: "home/Applications/Agent Guard.app")
+        try await makeApp(at: source, sign: true)
+        try await AppMover.install(from: source, to: destination)
+        #expect(FileManager.default.fileExists(atPath: destination.appending(path: "Contents/MacOS/AgentGuard").path))
+        // A second install replaces the first, and the source stays where it was.
+        try Data("old".utf8).write(to: destination.appending(path: "Contents/stale"))
+        try await AppMover.install(from: source, to: destination)
+        #expect(!FileManager.default.fileExists(atPath: destination.appending(path: "Contents/stale").path))
+        #expect(FileManager.default.fileExists(atPath: source.path))
+        let leftovers = try FileManager.default.contentsOfDirectory(atPath: destination.deletingLastPathComponent().path)
+        #expect(leftovers == ["Agent Guard.app"])
+    }
+
+    @Test func moverRefusesAnUnsignedCopyAndLeavesTheOldAppAlone() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "ag-move-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appending(path: "dmg/Agent Guard.app")
+        let destination = root.appending(path: "home/Applications/Agent Guard.app")
+        try await makeApp(at: source, sign: false)
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+        try Data("keep".utf8).write(to: destination.appending(path: "marker"))
+        await #expect(throws: AppMover.Failure.self) { try await AppMover.install(from: source, to: destination) }
+        #expect(FileManager.default.fileExists(atPath: destination.appending(path: "marker").path))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: destination.deletingLastPathComponent().path) == ["Agent Guard.app"])
+    }
+
+    @Test func moverOffersOnlyOutsideApplications() {
+        let paths = AppPaths(home: URL(fileURLWithPath: "/Users/me"))
+        #expect(AppMover.shouldOffer(bundle: URL(fileURLWithPath: "/Volumes/Agent Guard/Agent Guard.app"), paths: paths))
+        #expect(AppMover.shouldOffer(bundle: URL(fileURLWithPath: "/private/var/folders/x/AppTranslocation/y/d/Agent Guard.app"), paths: paths))
+        #expect(!AppMover.shouldOffer(bundle: paths.installedApp, paths: paths))
+        #expect(!AppMover.shouldOffer(bundle: URL(fileURLWithPath: "/tmp/.build/release/AgentGuard"), paths: paths))
+    }
+
+    @Test func installedLocation() {
+        let paths = AppPaths(home: URL(fileURLWithPath: "/Users/me"))
+        #expect(paths.isInstalledLocation(URL(fileURLWithPath: "/Users/me/Applications/Agent Guard.app")))
+        #expect(!paths.isInstalledLocation(URL(fileURLWithPath: "/Applications/Agent Guard.app")))
+        #expect(!paths.isInstalledLocation(URL(fileURLWithPath: "/private/var/folders/x/AppTranslocation/Agent Guard.app")))
+    }
+}

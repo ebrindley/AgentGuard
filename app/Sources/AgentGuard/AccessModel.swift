@@ -1,0 +1,123 @@
+import AgentGuardCore
+import Observation
+import SwiftUI
+
+extension ListSection {
+    var accessTitle: String {
+        switch self {
+        case .allow: "Can change"
+        case .readonly: "Read only"
+        case .deny: "Blocked"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .allow: "pencil"
+        case .readonly: "eye"
+        case .deny: "nosign"
+        }
+    }
+}
+
+/// The Guard List as the engine reports it. Every change goes through
+/// `agent-guard list`; the model only reloads and shows the result.
+@MainActor @Observable
+final class AccessModel {
+    let engine: EngineClient
+    private(set) var list: ListResult?
+    var loadError: String?
+    var actionError: String?
+    private(set) var loading = false
+    /// Items chosen with + or dropped, waiting for the user to pick what they can do.
+    var pending: [URL] = []
+    var dropTargeted = false
+
+    @ObservationIgnored private var monitor: FileChangeMonitor?
+    @ObservationIgnored private var reloadPending = false
+
+    init(engine: EngineClient) { self.engine = engine }
+
+    func start() {
+        guard monitor == nil else { return }
+        let m = FileChangeMonitor(path: engine.paths.guardList.path) { [weak self] in
+            Task { @MainActor in await self?.reload() }
+        }
+        m.start()
+        monitor = m
+        Task { await reload() }
+    }
+
+    func stop() {
+        monitor?.stop()
+        monitor = nil
+    }
+
+    func reload() async {
+        // Writes by this window fire the monitor too; one reload at a time is enough.
+        guard !loading else { reloadPending = true; return }
+        loading = true
+        defer { loading = false }
+        repeat {
+            reloadPending = false
+            do {
+                list = try await engine.list()
+                loadError = nil
+            } catch {
+                loadError = error.localizedDescription
+            }
+        } while reloadPending
+    }
+
+    func move(_ entry: ListEntry, to section: ListSection) async {
+        guard entry.section != section else { return }
+        await perform { _ = try await self.engine.add(section, path: entry.path) }
+    }
+
+    func remove(_ entry: ListEntry) async {
+        await perform { _ = try await self.engine.remove(path: entry.path) }
+    }
+
+    func add(_ urls: [URL], as section: ListSection) async {
+        await perform {
+            for url in urls { _ = try await self.engine.add(section, path: url.path) }
+        }
+    }
+
+    func setProject(_ on: Bool) async {
+        await perform { _ = try await self.engine.setProject(on) }
+    }
+
+    private func perform(_ work: () async throws -> Void) async {
+        actionError = nil
+        do { try await work() } catch { actionError = error.localizedDescription }
+        await reload()
+    }
+
+    // MARK: Display
+
+    static func issueText(_ issue: EntryIssue) -> String {
+        switch issue {
+        case .missing: "Not found"
+        case .notAbsolute: "Needs a full path"
+        case .refusedEssential: "Agent Guard needs this one, so it cannot be allowed"
+        case .refusedSensitive: "Too sensitive to allow"
+        case .hasTab: "The name has a tab in it"
+        case .other: "Agent Guard ignores this entry"
+        }
+    }
+
+    /// Warnings for one row from the engine's `overrides`.
+    func warnings(for entry: ListEntry) -> [String] {
+        guard let list else { return [] }
+        var result: [String] = []
+        for o in list.overrides {
+            if entry.section == .deny, o.deny == entry.path {
+                result.append("Also blocks \(PathDisplay.name(o.covers))")
+            } else if entry.section != .deny, o.covers == entry.path {
+                result.append("Blocked by \(PathDisplay.abbreviated(o.deny))")
+            }
+        }
+        return result
+    }
+}
