@@ -1,5 +1,5 @@
 #!/bin/zsh -f
-# usage: agent-guard doctor|diagnose [--json]|version|update [--check|--to TAG] [--no-prompt] [--restore-edit-permissions] [--approval-preference auto|host]|update-check [on|off]|uninstall|bind [OPTIONS]|wrapper add|remove|list|app-projects [remove PATH]
+# usage: agent-guard doctor|diagnose [--json]|version|status [--json]|detect [--json]|update [--check [--json]|--to TAG] [--no-prompt] [--restore-edit-permissions] [--approval-preference auto|host]|update-check [on|off]|uninstall|bind [OPTIONS]|wrapper add|remove|list|app-projects [remove PATH]
 emulate -L zsh
 setopt no_unset pipe_fail extended_glob
 
@@ -11,7 +11,9 @@ typeset -a cmds=(
   $'doctor\tCheck installed components; note warnings and skips'
   $'diagnose [--json]\tCollect sanitized installation and failure observations (--json prints JSON)'
   $'version\tShow the installed release and recorded file changes'
-  $'update [--check|--to TAG] [--no-prompt] [--restore-edit-permissions] [--approval-preference auto|host]\tInstall the latest stable release (--check only checks; --to TAG installs that tag)'
+  $'status [--json]\tShow the installed release, OpenCode and the cloud logins, without the network'
+  $'detect [--json]\tList project folders, credential folders, cloud logins and where OpenCode is'
+  $'update [--check [--json]|--to TAG] [--no-prompt] [--restore-edit-permissions] [--approval-preference auto|host]\tInstall the latest stable release (--check only checks; --to TAG installs that tag)'
   $'update-check [on|off]\tShow or change startup update checks'
   $'uninstall\tRemove the guard; retain ~/Agent Guard'
   $'bind [OPTIONS]\tRecord the Pi, OMP and Node executables the Pi launcher runs'
@@ -136,6 +138,77 @@ version() {
   exit $drift
 }
 
+# update --check --json: RC is ag_update_available's status, which left reply as
+# (installed latest) when the lookup compared two tags. Exit 0 even when the
+# lookup failed; the status says so.
+update_check_json() {
+  local installed= latest= state=failed
+  [[ -f $engine/state/stamp.json ]] && installed=$(/usr/bin/jq -r '.tag // empty' "$engine/state/stamp.json" 2>/dev/null)
+  [[ -n $installed ]] || installed="v$(<"$release/VERSION")"
+  case $1 in
+    (0) state=available; installed=$reply[1]; latest=$REPLY ;;
+    (1) state=current
+        if (( $#reply == 2 )); then installed=$reply[1]; latest=$reply[2]; fi ;;
+  esac
+  /usr/bin/jq -cn --arg state "$state" --arg installed "$installed" --arg latest "$latest" \
+    '{ok: true, status: $state, installed: $installed, latest: (if $latest == "" then null else $latest end)}'
+}
+
+# status [--json]: the installed release, the stored preferences and where OpenCode
+# is, from local files only. The CLI's version comes from running it with
+# --version for at most five seconds, as a terminal would; the app's from its
+# Info.plist. The cloud logins are the store's (agent-guard cloud-login), off when
+# the file is missing or unreadable.
+status() {
+  local stamp="$engine/state/stamp.json" store="$engine/state/cloud-logins.json" native="$home/Applications/Agent Guard.app"
+  local cli= cliv= app= appv= exe= vtext sj='{}' logins='{"aws":"off","gcloud":"off","azure":"off"}' check=on out
+  integer json=0 running=0 is_native=0
+  (( $# == 0 )) || [[ $# == 1 && $1 == --json ]] || usage
+  (( $# )) && json=1
+  source "$release/detect.zsh" || die 'cannot load detect.zsh'
+  source "$release/lookup.zsh" || die 'cannot load lookup.zsh'
+  [[ -f $stamp ]] && sj=$(/usr/bin/jq -c 'if type == "object" then . else {} end' "$stamp" 2>/dev/null || print -r -- '{}')
+  [[ -f $store ]] && logins=$(/usr/bin/jq -c '{aws: (if .aws == "on" then "on" else "off" end), gcloud: (if .gcloud == "on" then "on" else "off" end), azure: (if .azure == "on" then "on" else "off" end)}' "$store" 2>/dev/null || print -r -- "$logins")
+  [[ -r $engine/state/update-check && $(<"$engine/state/update-check") == off ]] && check=off
+  [[ -x $native/Contents/MacOS/AgentGuard && $(/usr/bin/plutil -extract AGNativeApp raw -o - "$native/Contents/Info.plist" 2>/dev/null) == true ]] && is_native=1
+  if ag_detect_opencode_app; then
+    app=$REPLY
+    appv=$(/usr/bin/plutil -extract CFBundleShortVersionString raw -o - "$app/Contents/Info.plist" 2>/dev/null)
+    exe=$(/usr/bin/plutil -extract CFBundleExecutable raw -o - "$app/Contents/Info.plist" 2>/dev/null)
+    [[ -n $exe ]] && /usr/bin/pgrep -u "$(/usr/bin/id -u)" -x "$exe" >/dev/null 2>&1 && running=1
+  fi
+  if ag_detect_opencode_cli; then
+    cli=$REPLY
+    if [[ -n $app && ${cli:A} == ${app:A}/Contents/Resources/opencode-cli ]]; then
+      cliv=$appv
+    else
+      # The same pattern as opencode_major in the OpenCode runtime.
+      vtext=$(ag_bounded 5 "$cli" --version 2>/dev/null)
+      [[ $vtext =~ '(^|[[:space:]])v?(([0-9]+)\.[^[:space:]]*)' ]] && cliv=$match[2]
+    fi
+  fi
+  out=$(/usr/bin/jq -cn --argjson s "$sj" --argjson logins "$logins" --arg v "$(<"$release/VERSION")" --arg rid "${release:t}" \
+    --arg check "$check" --arg list "$home/Agent Guard/Guard List.txt" --argjson native $is_native \
+    --arg cli "$cli" --arg cliv "$cliv" --arg app "$app" --arg appv "$appv" --argjson running $running '
+    def none: if . == "" then null else . end;
+    {ok: true, version: (($s.version | strings) // $v), tag: (($s.tag | strings) // "v" + $v), release: (($s.release | strings) // $rid),
+     harnesses: (($s.harnesses | arrays) // ["opencode"]), updateCheck: $check, guardList: $list, nativeApp: ($native == 1),
+     opencode: {cli: ($cli | none), cliVersion: ($cliv | none), app: ($app | none), appVersion: ($appv | none), appRunning: ($running == 1)},
+     cloudLogins: $logins}') || die 'cannot build the status'
+  if (( json )); then
+    print -r -- "$out"
+  else
+    /usr/bin/jq -r '"Agent Guard \(.version) (\(.tag)), release \(.release)",
+      "Harnesses: \(.harnesses | join(", "))",
+      "Startup update checks: \(.updateCheck)",
+      "Guard List: \(.guardList)",
+      "Native app: \(if .nativeApp then "installed" else "not installed" end)",
+      "OpenCode CLI: \(.opencode.cli // "not found")\(if .opencode.cliVersion then " (" + .opencode.cliVersion + ")" else "" end)",
+      "OpenCode app: \(.opencode.app // "not found")\(if .opencode.appVersion then " (" + .opencode.appVersion + ")" else "" end)\(if .opencode.appRunning then ", running" else "" end)",
+      "Cloud logins: aws \(.cloudLogins.aws), gcloud \(.cloudLogins.gcloud), azure \(.cloudLogins.azure)"' <<<"$out"
+  fi
+}
+
 # Runs the latest release's bootstrap, with the same verification, staging, gate
 # and rollback as a fresh install. Downloads use this compiled base, never the
 # environment.
@@ -148,15 +221,20 @@ update() {
   while (( $# )); do
     case $1 in
       (--check)
-        (( $# == 1 )) || usage
+        (( $# == 1 )) || [[ $# == 2 && $2 == --json ]] || usage
         integer check_rc=0
+        reply=()
         ag_update_available || check_rc=$?
+        if (( $# == 2 )); then update_check_json $check_rc; return 0; fi
         case $check_rc in
           (0) print -r -- "Agent Guard ${REPLY#v} is available." ;;
           (1) print -r -- 'No newer comparable stable release is available.' ;;
           (*) die 'could not check for updates; try again later' ;;
         esac
         return 0 ;;
+      (--json)
+        [[ $# == 2 && $2 == --check ]] || usage
+        set -- --check --json ;;
       (--to)
         [[ -z $target && $# -ge 2 && $2 == v<->(.<->)# ]] || usage
         target=$2; shift 2 ;;
@@ -327,6 +405,18 @@ if [[ ${1:-} == update ]]; then
   shift
   update "$@"
   exit
+fi
+if [[ ${1:-} == status ]]; then
+  shift
+  status "$@"
+  exit
+fi
+# detect.zsh also runs alone from the app's bundle; here it gets the resolved home.
+if [[ ${1:-} == detect ]]; then
+  (( $# == 1 )) || [[ $# == 2 && $2 == --json ]] || usage
+  [[ -f $release/detect.zsh ]] || die "$release/detect.zsh is missing; reinstall Agent Guard"
+  shift
+  exec /bin/zsh -f "$release/detect.zsh" --home "$home" "$@"
 fi
 (( $# == 1 )) || [[ $# == 2 && $1 == (doctor|diagnose) && $2 == --json ]] ||
   usage

@@ -45,6 +45,51 @@ The sandbox covers the agent and its child processes. Network access remains
 unrestricted, and permitted project files can still be changed or deleted.
 Review changes before executing them outside the guard.
 
+## Status, update check and detection
+
+These commands only read. Each takes
+`--json`, which prints one compact JSON object on stdout; without it they print
+a short summary. They are what the Agent Guard app reads.
+
+```sh
+agent-guard status [--json]
+agent-guard update --check [--json]
+agent-guard detect [--json]
+```
+
+`status` shows the installed version, tag and release, the installed harnesses,
+whether startup update checks are on, the Guard List path, whether the Agent
+Guard app is installed, where the OpenCode CLI and desktop app are with their
+versions and whether the app is running, and the cloud logins (`aws`, `gcloud`
+and `azure`, each `on` or `off`; off when `state/cloud-logins.json` is missing).
+It makes no network request. The CLI's version comes from running
+`opencode --version` for at most five seconds; the app's comes from its
+`Info.plist`.
+
+`update --check --json` prints `status` (`available`, `current` or `failed`),
+the installed tag and the latest tag, which is `null` when the lookup failed or
+the installed tag is not comparable. A failed lookup still exits 0. Without
+`--json` the output and exit status are unchanged.
+
+`detect` lists what a first setup needs to know: the existing project folders
+among `~/Developer`, `~/Projects`, `~/dev`, `~/code`, `~/src`, `~/repos`,
+`~/github` and `~/Documents/GitHub` with the number of repositories one or two
+levels below each (links, hidden folders and `node_modules` are skipped, and the
+scan stops after 20,000 folders), the folder with the most repositories, which
+credential folders exist (the built-in list the guard keeps agents out of, plus
+`~/.pypirc` and `~/.password-store`), and for `~/.aws`, `~/.config/gcloud` and
+`~/.azure` whether the folder exists and whether OpenCode uses that provider.
+OpenCode uses a provider when `opencode.json` or `opencode.jsonc` in
+`~/.config/opencode` names `amazon-bedrock`, `google-vertex`,
+`google-vertex-anthropic` or `azure` as a provider or in `model` or
+`small_model`, or when `~/.local/share/opencode/auth.json` has that provider.
+`detect` reads provider names only, never keys or other values, and a config it
+cannot parse counts as not using the provider.
+
+`engine/detect.zsh` also runs before any install, as
+`/bin/zsh -f detect.zsh [--home DIR] --json`, with `$HOME` when `--home` is
+absent. The installed `agent-guard detect` runs it with the account's home.
+
 ## OpenCode versions
 
 Stable 2026.11.19.2 targets OpenCode 1.18.33 and newer V1 releases,

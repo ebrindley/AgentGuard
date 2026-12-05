@@ -33,6 +33,7 @@ files=(
   engine/launch
   engine/account.zsh
   engine/lookup.zsh
+  engine/detect.zsh
   engine/agent-guard
   engine/updates.zsh
   engine/profile.sb
