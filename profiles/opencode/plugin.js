@@ -22,9 +22,22 @@ const tilde = p => p === HOME || p.startsWith(HOME + "/") ? "~" + p.slice(HOME.l
 const renamed = text => text.replace(/^BLOCKED by CC Safety Net/, "Blocked by Agent Guard").replaceAll("CC Safety Net", "Agent Guard")
 // Added below a shell command's output that holds a Seatbelt denial, which names no
 // guard. Every sentence holds for any guarded session; ps is setuid, and Seatbelt
-// refuses such programs under any profile.
+// refuses such programs under any profile. The note says "may": the phrase also
+// appears in output the sandbox did not cause.
 const SANDBOX_DENIAL = /operation not permitted/i
-const SANDBOX_NOTE = "Agent Guard: this session runs in Agent Guard's sandbox, which protects against agent mistakes. It blocks writes outside the allowed folders, reads of credentials and .env files, and the programs ps, open, launchctl and codesign. Do not work around it. The user can run the command in a terminal outside Agent Guard."
+const SANDBOX_NOTE = "Agent Guard: this session runs in Agent Guard's sandbox, which protects against agent mistakes. It may have blocked this path: it blocks writes outside the allowed folders, reads of credentials and .env files, and the programs ps, open, launchctl and codesign. Do not retry with workarounds."
+const SANDBOX_ALLOW_APP = "The user can allow a folder by opening Agent Guard and choosing Access, or run the command in a terminal outside Agent Guard."
+const SANDBOX_ALLOW_LIST = `The user can allow a folder in ${LIST}, then relaunch, or run the command in a terminal outside Agent Guard.`
+const ALLOW_IN_APP = "To allow it, open Agent Guard and choose Access."
+// The native app is installed when its executable exists and its Info.plist sets
+// AGNativeApp true. The plist is read as text; a binary plist counts as absent.
+const NATIVE_APP = join(HOME, "Applications/Agent Guard.app/Contents")
+const nativeAppInstalled = () => {
+  try {
+    if (!existsSync(join(NATIVE_APP, "MacOS/AgentGuard"))) return false
+    return /<key>AGNativeApp<\/key>\s*<true\s*\/>/.test(readFileSync(join(NATIVE_APP, "Info.plist"), "utf8").slice(0, 1 << 20))
+  } catch { return false }
+}
 // Decision D18: deleting a whole repository needs the user's approval. An answer
 // that comes back sooner than a person can read the request is a client approving
 // by itself (opencode run --auto), which the plugin cannot otherwise see.
@@ -324,6 +337,10 @@ async function guard(input) {
   const configRoots = [...(rules?.configs ?? []), join(directory, ".opencode")]
     .map(p => { try { return realpathSync(p) } catch { return p } })
   const toolClass = tool => READS.has(tool) ? "read" : tool === "bash" ? "bash" : ["write", "edit", "apply_patch"].includes(tool) ? "write" : "other"
+  // Looked up on first use, once per session.
+  let nativeApp
+  const nativeAppPresent = () => nativeApp ??= nativeAppInstalled()
+  const guardListMessage = text => nativeAppPresent() ? `${text} ${ALLOW_IN_APP}` : text
   const refuse = (tool, message, stage, code, remediation, ruleId = "unattributed", errno = "unknown") => {
     recordEvent({ layer: "guard", stage, code, remediation, ruleId, errno, tool: toolClass(tool) })
     throw new Error(message)
@@ -360,7 +377,7 @@ async function guard(input) {
       // access or asserts that EPERM, by itself, establishes a Seatbelt denial.
       if (["EPERM", "EACCES"].includes(errno)) {
         if (rules?.deny.some(r => under(lexical, r)))
-          refuse(tool, `Agent Guard: ${raw} is in the DENY list (${LIST}).`, "path-resolve", "path-denied", "review-guard-list", "guard.path.deny", errno)
+          refuse(tool, guardListMessage(`Agent Guard: ${raw} is in the DENY list (${LIST}).`), "path-resolve", "path-denied", "review-guard-list", "guard.path.deny", errno)
         const root = toolClass(tool) === "write" ? protectedRoot(lexical) : null
         if (root)
           refuse(tool, protectedMessage(raw, root), "path-resolve", "path-protected", "review-policy", "guard.path.protected", errno)
@@ -386,7 +403,7 @@ async function guard(input) {
     const p = target(raw, tool)
     if (scope(p) !== "deny") return
     const shown = resolve(directory, raw.replace(/^~(?=\/|$)/, HOME)) === p ? raw : `${raw} (resolves to ${p})`
-    refuse(tool, `Agent Guard: ${shown} is in the DENY list (${LIST}).`, "path-read", "path-denied", "review-guard-list", "guard.path.deny")
+    refuse(tool, guardListMessage(`Agent Guard: ${shown} is in the DENY list (${LIST}).`), "path-read", "path-denied", "review-guard-list", "guard.path.deny")
   }
 
   const checkWrite = (raw, tool) => {
@@ -400,12 +417,12 @@ async function guard(input) {
       refuse(tool, fixedMessage(p, fixed), "path-write", "path-protected", "none", "guard.path.protected")
     if (!rules) refuse(tool, "Agent Guard: rules unavailable; relaunch OpenCode.", "tool-hook", "rules-unavailable", "relaunch")
     const kind = scope(p)
-    if (kind === "deny") refuse(tool, `Agent Guard: ${p} is in the DENY list (${LIST}).`, "path-write", "path-denied", "review-guard-list", "guard.path.deny")
+    if (kind === "deny") refuse(tool, guardListMessage(`Agent Guard: ${p} is in the DENY list (${LIST}).`), "path-write", "path-denied", "review-guard-list", "guard.path.deny")
     if (kind === "allow" || (kind === "none" && [...temps, ...rules.skills, ...(rules.writable ?? [])].some(r => under(p, r)))) return
     const advice = kind === "readonly"
       ? `is under READ ONLY in ${LIST}. Remove or narrow that entry to make it writable, then relaunch.`
       : `is not writable. Add it under ALLOW in ${LIST}, then relaunch.`
-    refuse(tool, `Agent Guard: ${p} ${advice}`, "path-write", "path-not-writable", "review-guard-list", kind === "readonly" ? "guard.path.readonly" : "guard.path.unlisted")
+    refuse(tool, guardListMessage(`Agent Guard: ${p} ${advice}`), "path-write", "path-not-writable", "review-guard-list", kind === "readonly" ? "guard.path.readonly" : "guard.path.unlisted")
   }
   // The command passed the checker and would delete a repository below the folder
   // it runs in. The host asks the user where it can; anywhere else it is refused.
@@ -523,7 +540,7 @@ async function guard(input) {
   const after = async (info, output) => {
     await net?.["tool.execute.after"]?.(info, output)
     if (guarded && info?.tool === "bash" && typeof output?.output === "string" && SANDBOX_DENIAL.test(output.output) && !output.output.includes(SANDBOX_NOTE))
-      output.output += `\n\n${SANDBOX_NOTE}`
+      output.output += `\n\n${SANDBOX_NOTE} ${nativeAppPresent() ? SANDBOX_ALLOW_APP : SANDBOX_ALLOW_LIST}`
   }
 
   return {
