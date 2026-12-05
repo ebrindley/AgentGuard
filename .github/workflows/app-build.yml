@@ -1,0 +1,65 @@
+# Builds the native app ad hoc signed and runs its package tests. Not a required
+# check; the app's release build is .github/workflows/release-app.yml.
+name: App build
+
+on:
+  pull_request:
+    paths:
+      - "app/**"
+      - "scripts/build-app.zsh"
+      - "scripts/compile-icon.zsh"
+      - "scripts/release.sh"
+      - "scripts/bootstrap.zsh"
+      - "engine/**"
+      - "installer/**"
+      - "profiles/**"
+      - ".github/workflows/app-build.yml"
+  push:
+    branches: [main]
+    paths:
+      - "app/**"
+      - "scripts/build-app.zsh"
+      - "scripts/compile-icon.zsh"
+      - "scripts/release.sh"
+      - "scripts/bootstrap.zsh"
+      - "engine/**"
+      - "installer/**"
+      - "profiles/**"
+      - ".github/workflows/app-build.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: app-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  app:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the development app
+        run: scripts/build-app.zsh --dev --out "$RUNNER_TEMP/app"
+      # The Icon Composer icon needs actool from macOS 26; without it the app would
+      # silently fall back to the plain icon.
+      - name: Check the compiled icon
+        run: |
+          if [[ $(sw_vers -productVersion | cut -d. -f1) -ge 26 && ! -f "$RUNNER_TEMP/app/Agent Guard.app/Contents/Resources/Assets.car" ]]; then
+            echo "::error::Contents/Resources/Assets.car is missing from the built app."
+            exit 1
+          fi
+        shell: bash
+      - name: Verify the signature
+        run: codesign --verify --strict --verbose=2 "$RUNNER_TEMP/app/Agent Guard.app"
+      - name: Swift package tests
+        run: |
+          if [[ -d app/Tests ]]; then
+            swift test --package-path app
+          else
+            echo "app has no tests"
+          fi
+        shell: bash

@@ -336,6 +336,10 @@ the four folders contribute their files on disk, excluding Finder and AppleDoubl
 files. This mode accepts any source tree and writes `COMMIT` as `dev` unless
 the checkout is clean. Do not publish a `--dev` build.
 
+The signed, notarized native app is added to a published release by the
+`Release app` workflow, not by `scripts/release.sh`. [RELEASING.md](RELEASING.md)
+covers its one-time setup and how to run or retry it.
+
 `zsh test/release.sh` builds `0.0.0-rc.0` in its own fixture directory, compares the archive listing with the
 release file list, checks the checksum, `VERSION`, `COMMIT` and `install.sh`,
 then runs `test/test.sh` against the unpacked archive. It needs the same
