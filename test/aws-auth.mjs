@@ -49,9 +49,9 @@ const providers = {
              "service_principal_entries.json": "[]", "clouds.config": "" },
     dirs: ["logs", "commands", "telemetry", "cliextensions/ext"],
     reads: [["msal_token_cache.json", "{\"AccessToken\":{}}"], ["azureProfile.json", "{}"], ["config", "[core]\ncollect_telemetry = no\n"]],
-    writes: [["msal_token_cache.json", "write"], ["msal_token_cache.json.lockfile", "lockfile"], ["msal_http_cache.bin", "write"], ["az.sess", "write"],
+    writes: [["msal_token_cache.json", "write"], ["msal_token_cache.json.lockfile", "lockfile"], ["az.sess", "write"],
              ["commandIndex.json", "write"], ["commands/a.log", "write"], ["logs/az.log", "write"], ["telemetry/20260101/cache", "nested"]],
-    locked: [["config", "write"], ["azureProfile.json", "write"], ["clouds.config", "write"], ["service_principal_entries.json", "write"],
+    locked: [["config", "write"], ["azureProfile.json", "write"], ["clouds.config", "write"], ["service_principal_entries.json", "write"], ["msal_http_cache.bin", "write"],
              ["cliextensions/ext/x.py", "write"], ["extra", "write"]],
     pinned: ["logs", "commands", "telemetry"],
     config: "config", cache: "commands",
@@ -281,6 +281,31 @@ for (const [name, write] of [["malformed", () => writeStore("{ not json")], ["ar
   ok("the launch log names the command that turns a blocked cloud login on")
 }
 
+// Azure CLI loads ~/.azure/msal_http_cache.bin with pickle, so the file stays write-locked and an Azure login
+// turns the cache off in the session instead. The launcher's own environment is observed through `launch cli`.
+{
+  mkdirSync(join(home, "fakebin"), { recursive: true })
+  writeFileSync(join(home, "fakebin/opencode"), '#!/bin/sh\nif [ "$1" = --version ]; then echo 1.19.3; exit; fi\nexec "$@"\n', { mode: 0o755 })
+  mkdirSync(join(home, ".cc-safety-net/rules/agent-guard"), { recursive: true })
+  cpSync(join(root, "profiles/opencode/templates/cc-safety-net/rules/agent-guard/rulebook.json"), join(home, ".cc-safety-net/rules/agent-guard/rulebook.json"))
+  writeFileSync(join(home, ".cc-safety-net/rules/rule.json"), '{"version":1,"rules":["agent-guard"],"overrides":{},"transparent_wrappers":["env","timeout"]}')
+  const sessionEnv = (extra = {}) => {
+    const r = spawnSync("/bin/zsh", [join(release, "launch"), "cli", "/usr/bin/env"], { cwd: project, encoding: "utf8", timeout: 30000,
+      env: { ...baseEnv, PATH: `${join(home, "fakebin")}:${baseEnv.PATH}`, XDG_CONFIG_HOME: join(home, ".config"), XDG_DATA_HOME: join(home, ".local/share"), XDG_STATE_HOME: join(home, ".local/state"), CC_SAFETY_NET_LEVEL: "standard", ...extra } })
+    assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`)
+    return r.stdout
+  }
+  reset()
+  populate("azure")
+  assert.doesNotMatch(sessionEnv({ AZURE_CORE_USE_MSAL_HTTP_CACHE: "true" }), /^AZURE_CORE_USE_MSAL_HTTP_CACHE=false$/m)
+  writeStore({ azure: "on" })
+  assert.match(sessionEnv({ AZURE_CORE_USE_MSAL_HTTP_CACHE: "true" }), /^AZURE_CORE_USE_MSAL_HTTP_CACHE=false$/m)
+  writeStore({ azure: "off", gcloud: "on", aws: "on" })
+  populate("gcloud")
+  assert.doesNotMatch(sessionEnv(), /^AZURE_CORE_/m)
+  ok("an Azure login keeps the MSAL HTTP cache read-only and turns it off in the session; the other logins leave the environment alone")
+}
+
 // The new built-in denies, in OpenCode and Grok sessions; Grok never reads the store or the AWS variable.
 {
   reset()
@@ -376,7 +401,15 @@ for (const [name, write] of [["malformed", () => writeStore("{ not json")], ["ar
     holder.kill()
     rmSync(join(cengine, "state/lock"), { recursive: true, force: true })
   }
-  ok("agent-guard cloud-login shows and sets the three logins, prints one JSON object, refuses bad usage, bad stores and a held lock")
+  // An installer that cannot be loaded is reported as the JSON error object, not a bare exit.
+  renameSync(join(crelease, "install.sh"), join(crelease, "install.sh.away"))
+  out = ag("gcloud", "on", "--json")
+  assert.equal(out.status, 1)
+  assert.equal(out.stdout.trim().split("\n").length, 1)
+  assert.equal(JSON.parse(out.stdout).code, "installer-unavailable")
+  assert.equal(ag("gcloud", "on").status, 1)
+  renameSync(join(crelease, "install.sh.away"), join(crelease, "install.sh"))
+  ok("agent-guard cloud-login shows and sets the three logins, prints one JSON object, refuses bad usage, bad stores, a held lock and an installer it cannot load")
 }
 
 // Migration: an update from a release before the switches keeps the Google Cloud and Azure access it had.
@@ -418,6 +451,27 @@ for (const [name, write] of [["malformed", () => writeStore("{ not json")], ["ar
   migrate("do_cloud_logins")
   assert.equal(existsSync(mstore), false)
   assert.doesNotMatch(readFileSync(join(mstate, "txn/journal"), "utf8"), /cloud-logins/)
+  // A login the launcher would refuse stays off, with the reason and the command that turns it on.
+  const outside = join(run, "migrate/outside")
+  fresh({ stamp: earlier })
+  mkdirSync(join(mhome, ".config"), { recursive: true })
+  mkdirSync(join(outside, "gcloud"), { recursive: true })
+  symlinkSync(join(outside, "gcloud"), join(mhome, ".config/gcloud"))
+  mkdirSync(join(mhome, ".azure"), { recursive: true })
+  mkdirSync(join(outside, "logs"), { recursive: true })
+  symlinkSync(join(outside, "logs"), join(mhome, ".azure/logs"))
+  let result = migrate("do_cloud_logins")
+  assert.match(result.stdout, /Google Cloud login left off: .* resolves outside the account home\. Turn it on with: agent-guard cloud-login gcloud on/)
+  assert.match(result.stdout, /Azure login left off: .*logs is or is reached through a link\. Turn it on with: agent-guard cloud-login azure on/)
+  assert.equal(existsSync(mstore), false)
+  // A folder linked to another place inside the home is accepted, as the launcher does.
+  fresh({ stamp: earlier })
+  mkdirSync(join(mhome, ".config"), { recursive: true })
+  mkdirSync(join(mhome, "dotfiles/gcloud"), { recursive: true })
+  symlinkSync(join(mhome, "dotfiles/gcloud"), join(mhome, ".config/gcloud"))
+  result = migrate("do_cloud_logins")
+  assert.doesNotMatch(result.stdout, /left off/)
+  assert.deepEqual(read(), { aws: "off", gcloud: "on", azure: "off" })
   // A fresh install writes nothing, and neither does a later update of a release that has the switches.
   fresh({ gcloud: true, azure: true })
   migrate("do_cloud_logins")

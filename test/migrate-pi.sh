@@ -840,6 +840,29 @@ rc=$?
 point= ag update
 rc=$?
 (( rc == 0 )) && /usr/bin/grep -qF 'is current; checking the installation.' "$out" && pass 'the next update finds nothing pending' || { fail "second update (exit $rc)"; show }
+
+# The cloud login step also runs in a migration transaction: an installation from a
+# release before the switches, with ~/.config/gcloud and a linked ~/.azure, migrated
+# from pi-sandbox-guard, turns Google Cloud on, leaves Azure off and says why.
+label='update migrates, cloud logins'
+restore bare
+point= boot
+rc=$?
+(( rc == 0 )) || { fail "install (exit $rc)"; show }
+/usr/bin/jq -c 'del(.cloud_logins)' "$state/stamp.json" > "$run/stamp.old" && /bin/cp "$run/stamp.old" "$state/stamp.json"
+/bin/rm -f "$state/cloud-logins.json"
+/bin/mkdir -p "$home/.config/gcloud" "$run/azure-elsewhere"
+/bin/ln -s "$run/azure-elsewhere" "$home/.azure"
+fake_pi "$pi_bin"
+fake_omp "$omp_bin"
+psg_install || { fail "pi-sandbox-guard's deploy scripts (exit $?)"; show }
+point= ag update
+rc=$?
+(( rc == 0 )) && /usr/bin/grep -qF 'migrating from pi-sandbox-guard' "$out" && /usr/bin/grep -qF 'Azure login left off' "$out" &&
+  /usr/bin/jq -e '. == {aws: "off", gcloud: "on", azure: "off"}' "$state/cloud-logins.json" >/dev/null &&
+  /usr/bin/jq -e '.cloud_logins == true' "$state/stamp.json" >/dev/null &&
+  pass 'the migration turns Google Cloud on, leaves the linked Azure folder off and records the step in the stamp' || { fail "update (exit $rc)"; show }
+/bin/rm -rf "$home/.config/gcloud" "$home/.azure" "$run/azure-elsewhere"
 # A Pi installed after Agent Guard is a newly found harness: update installs it.
 label='update at the same version, Pi found'
 restore opencode-only

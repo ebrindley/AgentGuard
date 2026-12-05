@@ -1136,7 +1136,23 @@ undo_rulejson() {
 # readable in OpenCode sessions, so an update from one turns those two logins on
 # when the folders exist and no store exists yet; AWS was blocked and stays off.
 # A fresh install writes nothing. The stamp's cloud_logins field marks the
-# releases that have the switches, so a later update never repeats this.
+# releases that have the switches, so a later update never repeats this. The step
+# runs in migrations too, since their transaction writes the stamp; a login the
+# launcher would refuse stays off and the output says why.
+# cloud_login_usable REL FOLDER...: status 0 when the launcher would accept a login
+# whose folder is ~/REL with these writable folders: the folder resolves inside the
+# account home and no writable folder is reached through a link. Otherwise REPLY
+# says why. Twin: the cloud login table in engine/launch; change both together.
+cloud_login_usable() {
+  local root=${${:-$home/$1}:A} name folder
+  shift
+  [[ $root == "${home:A}"/* ]] || { REPLY="~/${root#${home:A}/} resolves outside the account home"; return 1 }
+  for name in "$@"; do
+    folder=$root/$name
+    [[ ${folder:A} == $folder ]] || { REPLY="$folder is or is reached through a link"; return 1 }
+  done
+  return 0
+}
 do_cloud_logins() {
   local file="$state/cloud-logins.json" new="$ag_tstage/cloud-logins.json" g=off z=off
   ag_jlast cloud-logins
@@ -1144,8 +1160,12 @@ do_cloud_logins() {
   if [[ -z $REPLY ]]; then
     [[ -e $file || -L $file ]] && return 0
     [[ -f $stamp ]] && /usr/bin/jq -e '(.cloud_logins // false) | not' "$stamp" >/dev/null 2>&1 || return 0
-    [[ -d $home/.config/gcloud ]] && g=on
-    [[ -d $home/.azure ]] && z=on
+    if [[ -d $home/.config/gcloud ]]; then
+      if cloud_login_usable .config/gcloud logs; then g=on; else ag_say "Google Cloud login left off: $REPLY. Turn it on with: agent-guard cloud-login gcloud on"; fi
+    fi
+    if [[ -d $home/.azure ]]; then
+      if cloud_login_usable .azure logs commands telemetry; then z=on; else ag_say "Azure login left off: $REPLY. Turn it on with: agent-guard cloud-login azure on"; fi
+    fi
     [[ $g == on || $z == on ]] || return 0
     ag_backup cloud-logins && ag_jnl cloud-logins begun "gcloud=$g azure=$z" || return 1
   fi

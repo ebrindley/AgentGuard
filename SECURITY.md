@@ -592,14 +592,18 @@ uninstall failure, and the limitations above. When unsure, use the advisory form
 OpenCode sessions cannot read or write `~/.aws`, `~/.config/gcloud` or `~/.azure`
 by default. `agent-guard cloud-login <aws|gcloud|azure> on` turns one of them on
 for every later OpenCode launch (`off` turns it back off; `agent-guard cloud-login`
-lists the three). Grok, Pi and OMP keep them blocked whatever the setting is.
+lists the three). Only OpenCode reads the setting. Grok blocks all three whatever it says. Pi and OMP
+do not read it either: their profile denies `~/.aws` and `~/.config/gcloud` (reads and writes) and does not
+deny `~/.azure`, `~/.pypirc` or `~/.password-store`.
 `AGENT_GUARD_AWS_AUTH=allow` still turns AWS on for a single launch.
 
 A login that is on makes the folder readable and write-protects its
 configuration. Only the token caches and logs the tool must write become
 writable: `sso/cache`, `login/cache` and `cli/cache` for AWS; `logs` and the
 token databases for Google Cloud; the MSAL token cache, its lock file, the
-command, log and telemetry folders and a few index files for Azure. The
+command, log and telemetry folders and a few index files for Azure. Azure's MSAL HTTP
+cache is loaded with pickle, so it stays write-locked and an Azure login turns it off in
+the session with `AZURE_CORE_USE_MSAL_HTTP_CACHE=false`. The
 socket-connection denial under `~/.aws` is also removed for AWS. The folders'
 directory entries and ancestors stay fixed, and a redirected cache folder
 refuses the launch. Explicit Guard List restrictions still win.
@@ -607,7 +611,10 @@ refuses the launch. Explicit Guard List restrictions still win.
 A session with a login on can use those credentials with all their
 permissions, not only inference permissions. Google Cloud's `credentials.db`
 must stay writable because gcloud changes its permissions each time it opens
-it, so a session can also alter the stored Google Cloud refresh tokens. Files
+it, so a session can also rewrite the stored credential definitions, including an
+executable-sourced one that runs later outside the guard when
+`GOOGLE_EXTERNAL_ACCOUNT_ALLOW_EXECUTABLES=1` is set. Leave the Google Cloud login off if you
+use executable credential sources. Files
 granted by name are not pinned against a replacement link, so a link a session
 plants at one of those names is followed the next time the tool runs outside
 the guard. The default is off. See

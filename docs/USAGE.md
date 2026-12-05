@@ -449,8 +449,9 @@ agent-guard cloud-login
 
 The last form lists the three settings; `--json` prints one JSON object. The
 setting is kept in `state/cloud-logins.json` in the engine folder and is read at
-each OpenCode launch, so it applies to the next launch, including Desktop. Grok,
-Pi and OMP always keep these folders blocked.
+each OpenCode launch, so it applies to the next launch, including Desktop. Grok
+blocks all three folders whatever the setting is. Pi and OMP do not read it; their
+profile denies `~/.aws` and `~/.config/gcloud` and leaves `~/.azure` unrestricted.
 
 `AGENT_GUARD_AWS_AUTH=allow opencode` still turns AWS on for that launch. For
 Desktop, run
@@ -462,22 +463,30 @@ A login that is on permits reads under `~/.aws`, `~/.config/gcloud` or `~/.azure
 and writes only to what the tool must write to stay signed in: for AWS the
 `sso/cache`, `login/cache` and `cli/cache` folders; for Google Cloud `logs` and
 the `credentials.db` and `access_tokens.db` databases with their SQLite sidecar
-files; for Azure the MSAL token cache and its lock file, the HTTP cache, the
+files; for Azure the MSAL token cache and its lock file, the
 session files, the command index files and the `commands`, `logs` and
 `telemetry` folders. Configuration and credential files stay write-protected,
 including their resolved symlink targets, so commands such as `gcloud config set`
 and `az configure` fail inside a session. Folder entries cannot be replaced;
 symlinks within a granted folder's path are refused. Each root must resolve
 inside your account home, and a login whose folder does not exist grants nothing.
-Guard List READ ONLY and DENY entries still take precedence. Complete initial
-sign-in outside the guard.
+Azure's MSAL HTTP cache stays read-only, and an Azure login sets
+`AZURE_CORE_USE_MSAL_HTTP_CACHE=false` in the session, because Azure CLI loads that
+file with pickle. Guard List READ ONLY and DENY entries still take precedence.
+Complete initial sign-in outside the guard.
 
 The first update that installs this feature on an existing installation turns Google
-Cloud and Azure on when `~/.config/gcloud` and `~/.azure` exist, so sessions that
-used them keep working. AWS stays off, and a fresh install changes nothing.
+Cloud and Azure on when `~/.config/gcloud` and `~/.azure` exist and the launcher would accept them, so sessions that
+used them keep working. A folder that resolves outside your home, or whose `logs`,
+`commands` or `telemetry` folder is a link, stays off and the install output says so.
+AWS stays off, and a fresh install changes nothing.
 
 The session can use the selected credentials with their full account
-permissions, so use an appropriately scoped account. API keys and credentials
+permissions, so use an appropriately scoped account. With the Google Cloud login on, a
+session can also rewrite the credential definitions stored in `credentials.db`, including
+an executable-sourced one that runs outside the guard when
+`GOOGLE_EXTERNAL_ACCOUNT_ALLOW_EXECUTABLES=1` is set; leave the login off if you use
+executable credential sources. API keys and credentials
 already supplied through the environment do not need a login switch.
 
 OpenCode sessions cannot write Git hooks, other than Git's `*.sample` files, in

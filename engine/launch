@@ -719,11 +719,14 @@ typeset -A cloud_folders=(
 typeset -A cloud_files=(
   aws ''
   gcloud 'access_tokens.db access_tokens.db-journal access_tokens.db-wal access_tokens.db-shm credentials.db credentials.db-journal credentials.db-wal credentials.db-shm'
-  azure 'msal_token_cache.json msal_token_cache.json.lockfile msal_token_cache.bin msal_token_cache.bin.lockfile msal_http_cache.bin az.sess az.json commandIndex.json extensionIndex.json helpIndex.json extensionHelpIndex.json extensionCommandTree.json versionCheck.json cloudEndpoints.json')
+  azure 'msal_token_cache.json msal_token_cache.json.lockfile msal_token_cache.bin msal_token_cache.bin.lockfile az.sess az.json commandIndex.json extensionIndex.json helpIndex.json extensionHelpIndex.json extensionCommandTree.json versionCheck.json cloudEndpoints.json')
 typeset -A cloud_config=(
   aws 'config credentials'
   gcloud 'configurations properties active_config config_sentinel application_default_credentials.json legacy_credentials'
-  azure 'config clouds.config azureProfile.json service_principal_entries.json service_principal_entries.bin cliextensions')
+  azure 'config clouds.config azureProfile.json service_principal_entries.json service_principal_entries.bin cliextensions msal_http_cache.bin')
+# Set in the session of an on provider. Azure CLI loads msal_http_cache.bin with
+# pickle, so the file stays write-locked and the cache is switched off instead.
+typeset -A cloud_env=(azure AZURE_CORE_USE_MSAL_HTTP_CACHE=false)
 if [[ $harness == opencode ]]; then
   cloud_store="$engine/state/cloud-logins.json"
   if [[ -e $cloud_store || -L $cloud_store ]]; then
@@ -786,6 +789,7 @@ for id in $cloud_ids; do
   done
   cloud_via=
   [[ $id == aws && ${AGENT_GUARD_AWS_AUTH:-} == allow ]] && cloud_via=" (AGENT_GUARD_AWS_AUTH=allow)"
+  [[ -z ${cloud_env[$id]:-} ]] || export $cloud_env[$id]
   note "$cloud_label[$id] login is on$cloud_via: credentials readable, token caches and logs writable, configuration locked"
 done
 for p in $credential_paths; do credential_targets+=("$p" "${p:A}"); done

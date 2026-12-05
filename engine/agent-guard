@@ -366,7 +366,9 @@ if [[ ${1:-} == cloud-login ]]; then
     cl_show
     exit 0
   fi
-  cl_quiet load_installer || cl_fail installer-unavailable 'cannot load the installer'
+  # load_installer exits on failure; this load reports through cl_fail instead.
+  cl_load() { source "$release/install.sh" --lib && ag_init }
+  cl_quiet cl_load || cl_fail installer-unavailable "cannot load $release/install.sh"
   cl_quiet ag_probe || { (( json )) && cl_fail not-allowed 'run this from Terminal, outside any guard or sandbox'; exit 1 }
   cl_quiet ag_lock || { (( json )) && cl_fail install-running 'another Agent Guard install or update is running'; exit 1 }
   if [[ -L $store || ( -e $store && ! -f $store ) ]]; then ag_unlock; cl_fail store-invalid "$store is not a regular file"; fi
