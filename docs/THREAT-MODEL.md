@@ -171,7 +171,7 @@ outside the guard's reach by design.
 named read deny for `~/.aws`, `~/.config/gcloud` or `~/.azure` at each later launch so the
 tool's credential chain can run; `AGENT_GUARD_AWS_AUTH=allow` does the same for AWS
 for one launch. The default is off, and no other harness reads the setting: Grok keeps all three denied, and the Pi and OMP
-profile denies `~/.aws` and `~/.config/gcloud` but not `~/.azure`. This is an
+profile denies `~/.config/gcloud`, writes to `~/.aws` and reads of `~/.aws/config` and `~/.aws/credentials` only (the SSO token cache stays readable), and not `~/.azure`. This is an
 operator-selected relaxation of named-credential confidentiality: the session can
 read and use those credentials with their full permissions. Configuration writes
 stay denied and only the token caches, logs and databases the tool must write are

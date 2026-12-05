@@ -593,8 +593,9 @@ OpenCode sessions cannot read or write `~/.aws`, `~/.config/gcloud` or `~/.azure
 by default. `agent-guard cloud-login <aws|gcloud|azure> on` turns one of them on
 for every later OpenCode launch (`off` turns it back off; `agent-guard cloud-login`
 lists the three). Only OpenCode reads the setting. Grok blocks all three whatever it says. Pi and OMP
-do not read it either: their profile denies `~/.aws` and `~/.config/gcloud` (reads and writes) and does not
-deny `~/.azure`, `~/.pypirc` or `~/.password-store`.
+do not read it either: their profile denies reads and writes of `~/.config/gcloud`, writes to `~/.aws`
+and reads of only `~/.aws/config` and `~/.aws/credentials`, so the AWS SSO token cache stays readable.
+It does not deny `~/.azure`, `~/.pypirc` or `~/.password-store`.
 `AGENT_GUARD_AWS_AUTH=allow` still turns AWS on for a single launch.
 
 A login that is on makes the folder readable and write-protects its

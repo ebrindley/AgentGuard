@@ -451,7 +451,9 @@ The last form lists the three settings; `--json` prints one JSON object. The
 setting is kept in `state/cloud-logins.json` in the engine folder and is read at
 each OpenCode launch, so it applies to the next launch, including Desktop. Grok
 blocks all three folders whatever the setting is. Pi and OMP do not read it; their
-profile denies `~/.aws` and `~/.config/gcloud` and leaves `~/.azure` unrestricted.
+profile denies `~/.config/gcloud`, writes to `~/.aws` and reads of `~/.aws/config` and
+`~/.aws/credentials` only (the SSO token cache stays readable), and leaves `~/.azure`
+unrestricted.
 
 `AGENT_GUARD_AWS_AUTH=allow opencode` still turns AWS on for that launch. For
 Desktop, run
