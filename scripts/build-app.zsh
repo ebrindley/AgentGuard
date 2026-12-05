@@ -1,6 +1,7 @@
 #!/bin/zsh
 # usage: scripts/build-app.zsh [--dev] [--version V] [--team-id ID] [--identity NAME] [--out DIR]
-# Builds DIR/Agent Guard.app (default DIR: dist/) with the Command Line Tools only:
+# Builds DIR/Agent Guard.app (default DIR: dist/; written only after the app is
+# signed and verified) with the Command Line Tools only:
 # the Swift package in app/, the engine payload from scripts/release.sh, the
 # Info.plist keys docs/APP.md lists, and a hardened-runtime signature with
 # profiles/opencode/assets/AgentGuard.entitlements. The signature is ad hoc unless
@@ -72,12 +73,11 @@ fi
 bin=$("$swift" build -c release --package-path "$pkg" $archs --show-bin-path)
 [[ -x $bin/AgentGuard ]] || die "swift build did not produce $bin/AgentGuard"
 
-# The bundle.
-app="$dist/Agent Guard.app"
+# The bundle is assembled, signed and verified in the scratch folder; --out
+# receives it only once it passes, so a failed build never replaces a good app.
+app="$stage/Agent Guard.app"
 contents="$app/Contents"
 plist="$contents/Info.plist"
-/bin/mkdir -p "$dist"
-/bin/rm -rf -- "$app"
 /bin/mkdir -p "$contents/MacOS" "$contents/Resources/engine"
 /bin/cp -X "$bin/AgentGuard" "$contents/MacOS/AgentGuard"
 /bin/cp -X "$icon" "$contents/Resources/AgentGuard.icns"
@@ -136,4 +136,13 @@ if [[ $identity == - ]]; then sign+=(--timestamp=none); else sign+=(--timestamp)
 /usr/bin/codesign $sign "$app" || die "cannot sign the app"
 /usr/bin/codesign --verify --strict "$app" || die "the built app fails codesign --verify --strict"
 
-print -r -- "$app"
+final="$dist/Agent Guard.app"
+incoming="$dist/.Agent Guard.app.incoming"
+/bin/mkdir -p "$dist"
+/bin/rm -rf -- "$incoming"
+/usr/bin/ditto "$app" "$incoming" || { /bin/rm -rf -- "$incoming"; die "cannot copy the app into $dist"; }
+/usr/bin/codesign --verify --strict "$incoming" || { /bin/rm -rf -- "$incoming"; die "the copied app fails codesign --verify --strict"; }
+/bin/rm -rf -- "$final"
+/bin/mv "$incoming" "$final" || die "cannot move the app into place"
+
+print -r -- "$final"

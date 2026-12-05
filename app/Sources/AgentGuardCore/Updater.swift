@@ -60,7 +60,19 @@ public enum SelfUpdate {
     }
 
     public static let appName = "Agent Guard.app"
-    public static let maxDownloadBytes = 300 * 1024 * 1024
+    /// The archive is about 20 MB; anything near these numbers is not a release.
+    public static let maxDownloadBytes: Int64 = 200 * 1024 * 1024
+    public static let maxChecksumBytes: Int64 = 4096
+
+    public struct ExtractionLimits: Sendable, Equatable {
+        public var maxBytes: Int64
+        public var maxEntries: Int
+        public init(maxBytes: Int64, maxEntries: Int) {
+            self.maxBytes = maxBytes
+            self.maxEntries = maxEntries
+        }
+        public static let standard = ExtractionLimits(maxBytes: 600 * 1024 * 1024, maxEntries: 20_000)
+    }
 
     /// "1.2.3" or "v1.2.3" -> "1.2.3", or nil when it is not a release version.
     public static func bareVersion(_ text: String) -> String? {
@@ -118,35 +130,70 @@ public enum SelfUpdate {
         }
     }
 
-    private static func fetch(_ url: URL, maxBytes: Int, to file: URL? = nil) async throws -> (Data?, URL?) {
+    /// Downloads `url` to `file`, stopping the transfer as soon as it passes
+    /// `maxBytes` (the size is enforced while the bytes arrive, not after).
+    static func download(_ url: URL, to file: URL, maxBytes: Int64) async throws {
         guard url.scheme == "https" else { throw Failure.download("not an HTTPS address") }
+        let delegate = CappedDownload(limit: maxBytes, destination: file)
+        let session = URLSession(configuration: .ephemeral, delegate: delegate, delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
         var request = URLRequest(url: url)
         request.timeoutInterval = 60
-        do {
-            if let file {
-                let (temp, response) = try await URLSession.shared.download(for: request)
-                try checkStatus(response)
-                let size = (try FileManager.default.attributesOfItem(atPath: temp.path)[.size] as? Int) ?? 0
-                guard size <= maxBytes else { throw Failure.download("the file is too large") }
-                try? FileManager.default.removeItem(at: file)
-                try FileManager.default.moveItem(at: temp, to: file)
-                return (nil, file)
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                delegate.start(session.downloadTask(with: request), continuation)
             }
-            let (data, response) = try await URLSession.shared.data(for: request)
-            try checkStatus(response)
-            guard data.count <= maxBytes else { throw Failure.download("the file is too large") }
-            return (data, nil)
-        } catch let failure as Failure {
-            throw failure
-        } catch {
-            throw Failure.download(error.localizedDescription)
+        } onCancel: {
+            delegate.cancel()
         }
     }
 
-    private static func checkStatus(_ response: URLResponse) throws {
-        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
-            throw Failure.download("the server answered with an error")
+    /// Throws unless the volume holding `directory` has `bytes` free.
+    static func requireFreeSpace(at directory: URL, bytes: Int64) throws {
+        let values = try? directory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+        if let free = values?.volumeAvailableCapacityForImportantUsage, free < bytes {
+            throw Failure.download("there is not enough free space")
         }
+    }
+
+    /// Total size and entry count under `directory`, counting up to `limits` only.
+    static func measure(_ directory: URL, limits: ExtractionLimits) -> (bytes: Int64, entries: Int, over: Bool) {
+        var bytes: Int64 = 0
+        var entries = 0
+        let keys: [URLResourceKey] = [.totalFileAllocatedSizeKey, .fileSizeKey]
+        guard let walker = FileManager.default.enumerator(at: directory, includingPropertiesForKeys: keys) else { return (0, 0, false) }
+        for case let item as URL in walker {
+            entries += 1
+            let values = try? item.resourceValues(forKeys: Set(keys))
+            bytes += Int64(values?.totalFileAllocatedSize ?? values?.fileSize ?? 0)
+            if bytes > limits.maxBytes || entries > limits.maxEntries { return (bytes, entries, true) }
+        }
+        return (bytes, entries, false)
+    }
+
+    /// Expands `archive` into `directory` with ditto while watching how much it
+    /// writes; a archive that grows past `limits` is stopped and refused.
+    static func unpack(_ archive: URL, into directory: URL, limits: ExtractionLimits = .standard) async throws {
+        let tooBig = Failure.badArchive("it is too large when unpacked")
+        let ok = try await withThrowingTaskGroup(of: Bool.self) { group in
+            group.addTask {
+                let result = try await ProcessRunner.run(
+                    URL(fileURLWithPath: "/usr/bin/ditto"), ["-x", "-k", archive.path, directory.path], timeout: 300)
+                return result.status == 0
+            }
+            group.addTask {
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .milliseconds(100))
+                    if measure(directory, limits: limits).over { throw tooBig }
+                }
+                return true
+            }
+            let first = try await group.next() ?? false
+            group.cancelAll()
+            return first
+        }
+        guard ok else { throw Failure.badArchive("it could not be unpacked") }
+        guard !measure(directory, limits: limits).over else { throw tooBig }
     }
 
     /// Checks an unpacked app: its bundle ID, its version, and that it is newer than `current`.
@@ -172,26 +219,116 @@ public enum SelfUpdate {
         } catch { throw Failure.replace(error.localizedDescription) }
         defer { try? fm.removeItem(at: work) }
 
-        let (sumData, _) = try await fetch(sum, maxBytes: 4096)
-        guard let expected = sumData.flatMap({ parseChecksum(String(decoding: $0, as: UTF8.self)) }) else {
+        // Room for the archive and what it expands to, before anything is fetched.
+        try requireFreeSpace(at: work, bytes: maxDownloadBytes + ExtractionLimits.standard.maxBytes)
+        let sumFile = work.appending(path: "checksum.txt")
+        try await download(sum, to: sumFile, maxBytes: maxChecksumBytes)
+        guard let expected = (try? Data(contentsOf: sumFile)).flatMap({ parseChecksum(String(decoding: $0, as: UTF8.self)) }) else {
             throw Failure.download("the checksum file is not valid")
         }
         let archive = work.appending(path: "Agent-Guard-\(version).zip")
-        _ = try await fetch(zip, maxBytes: maxDownloadBytes, to: archive)
+        try await download(zip, to: archive, maxBytes: maxDownloadBytes)
         guard try sha256Hex(of: archive) == expected else { throw Failure.checksumMismatch }
 
         let unpacked = work.appending(path: "unpacked", directoryHint: .isDirectory)
         try fm.createDirectory(at: unpacked, withIntermediateDirectories: true)
-        let ditto = try await ProcessRunner.run(URL(fileURLWithPath: "/usr/bin/ditto"), ["-x", "-k", archive.path, unpacked.path], timeout: 120)
-        guard ditto.status == 0 else { throw Failure.badArchive("it could not be unpacked") }
+        try await unpack(archive, into: unpacked)
         let app = unpacked.appending(path: appName, directoryHint: .isDirectory)
         guard fm.fileExists(atPath: app.path) else { throw Failure.badArchive("\(appName) is missing") }
 
         try validateUnpacked(app, expectedVersion: version, current: currentVersion)
         try verifySignature(of: app, requirement: requirement)
 
+        // The old bundle is put back if the swap or the check of the new one at
+        // its final path fails.
         do {
-            _ = try fm.replaceItemAt(bundle, withItemAt: app, backupItemName: nil, options: [])
+            try BundleSwap.replace(bundle, with: app) { try verifySignature(of: $0, requirement: requirement) }
         } catch { throw Failure.replace(error.localizedDescription) }
+    }
+}
+
+/// URLSession download delegate that enforces a byte cap while the transfer runs
+/// and refuses redirects away from HTTPS.
+private final class CappedDownload: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+    private let limit: Int64
+    private let destination: URL
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Void, Error>?
+    private var failure: SelfUpdate.Failure?
+    private var task: URLSessionDownloadTask?
+
+    init(limit: Int64, destination: URL) {
+        self.limit = limit
+        self.destination = destination
+    }
+
+    func start(_ task: URLSessionDownloadTask, _ continuation: CheckedContinuation<Void, Error>) {
+        lock.lock()
+        self.task = task
+        self.continuation = continuation
+        lock.unlock()
+        task.resume()
+    }
+
+    func cancel() {
+        fail(.download("it was cancelled"))
+    }
+
+    private func fail(_ failure: SelfUpdate.Failure) {
+        lock.lock()
+        if self.failure == nil { self.failure = failure }
+        let task = self.task
+        lock.unlock()
+        task?.cancel()
+    }
+
+    private func statusFailure(_ response: URLResponse?) -> SelfUpdate.Failure? {
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+            return .download("the server answered with an error")
+        }
+        return nil
+    }
+
+    func urlSession(
+        _ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64,
+        totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64
+    ) {
+        if let problem = statusFailure(downloadTask.response) { fail(problem); return }
+        if totalBytesWritten > limit || totalBytesExpectedToWrite > limit { fail(.download("the file is too large")) }
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
+        if let problem = statusFailure(downloadTask.response) { fail(problem); return }
+        let size = (try? FileManager.default.attributesOfItem(atPath: location.path)[.size] as? Int64) ?? 0
+        guard size <= limit else { fail(.download("the file is too large")); return }
+        do {
+            try? FileManager.default.removeItem(at: destination)
+            try FileManager.default.moveItem(at: location, to: destination)
+        } catch {
+            fail(.download(error.localizedDescription))
+        }
+    }
+
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        if request.url?.scheme == "https" {
+            completionHandler(request)
+        } else {
+            completionHandler(nil)
+            fail(.download("it was redirected away from HTTPS"))
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        lock.lock()
+        let continuation = self.continuation
+        self.continuation = nil
+        let failure = self.failure
+        lock.unlock()
+        if let failure { continuation?.resume(throwing: failure) }
+        else if let error { continuation?.resume(throwing: SelfUpdate.Failure.download(error.localizedDescription)) }
+        else { continuation?.resume() }
     }
 }

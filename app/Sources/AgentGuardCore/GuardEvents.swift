@@ -25,7 +25,7 @@ public enum GuardEvents {
     public static let maxEvents = 64
     /// Timestamps this far ahead of the clock are ignored, so a forged future
     /// timestamp cannot silence later notifications.
-    public static let futureSlackMs = 5 * 60 * 1000
+    public static let futureSlackMs = 60 * 1000
 
     public static func parse(_ data: Data, nowMs: Int) -> [GuardEvent] {
         guard data.count <= maxBytes,
@@ -76,21 +76,30 @@ public struct NotificationRateLimiter: Sendable, Equatable {
 }
 
 /// Decides which new events notify. Events present when the session starts are
-/// the baseline and never notify.
+/// the baseline and never notify. `lastSeen` never passes the clock, so a record
+/// stamped ahead of now cannot hide the real events that follow it; such a record
+/// is remembered by timestamp so it notifies once.
 public struct BlockNotificationPolicy: Sendable, Equatable {
     public private(set) var lastSeen: Int
+    private var ahead: Set<Int>
     private var limiter: NotificationRateLimiter
 
-    public init(baseline: [GuardEvent], limiter: NotificationRateLimiter = NotificationRateLimiter()) {
-        lastSeen = baseline.map(\.timestamp).max() ?? 0
+    public init(baseline: [GuardEvent], limiter: NotificationRateLimiter = NotificationRateLimiter(), now: Date = Date()) {
+        let nowMs = Int(now.timeIntervalSince1970 * 1000)
+        let newest = baseline.map(\.timestamp).max() ?? 0
+        lastSeen = min(newest, nowMs)
+        ahead = Set(baseline.map(\.timestamp).filter { $0 > nowMs })
         self.limiter = limiter
     }
 
     /// True when a notification should be posted for `events`, the file's current content.
     public mutating func shouldNotify(for events: [GuardEvent], now: Date = Date()) -> Bool {
-        let fresh = events.filter { $0.timestamp > lastSeen }
+        let nowMs = Int(now.timeIntervalSince1970 * 1000)
+        let fresh = events.filter { $0.timestamp > lastSeen && !ahead.contains($0.timestamp) }
         guard let newest = fresh.map(\.timestamp).max() else { return false }
-        lastSeen = newest
+        lastSeen = min(max(lastSeen, newest), nowMs)
+        ahead.formUnion(fresh.map(\.timestamp).filter { $0 > nowMs })
+        ahead = ahead.filter { $0 > lastSeen }
         guard fresh.contains(where: \.isBlocking) else { return false }
         return limiter.allow(at: now)
     }

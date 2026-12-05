@@ -17,9 +17,11 @@ First run (the engine is not installed). One window, four steps:
    `~/.pypirc` and `~/.password-store` show when they exist. Each cloud login found
    (AWS, Google Cloud, Azure) has a switch, on when OpenCode's configuration uses
    it, with the reason underneath. "Add more…" blocks extra files or folders.
-4. Set Up. The app runs the bundled installer, then saves the cloud-login choices
-   and extra DENY entries through `agent-guard`. A failure shows inline, with the
-   installer's output under "Show Details".
+4. Set Up. The app runs the bundled installer, then saves every cloud-login choice
+   (on and off, each time, so a retry matches the switches as they are) and the
+   extra DENY entries through `agent-guard`. It remembers the projects folder in
+   the app's preferences. A failure shows inline, with the installer's output under
+   "Show Details".
 
 Every other open shows a small splash with four rows: Agent Guard updates, finding
 OpenCode, OpenCode updates, opening OpenCode. The splash closes when OpenCode is
@@ -27,8 +29,26 @@ open. The app then stays in the menu bar ("OpenCode is protected") with Access�
 Settings…, Check for Updates and Quit Agent Guard. When OpenCode quits and no
 window is open, the app quits. Quitting Agent Guard while OpenCode is open asks
 first and quits OpenCode too, because OpenCode's output goes through a pipe the
-app holds.
+app holds. Quitting, or closing the splash before OpenCode opens, sends the
+launcher SIGTERM and waits up to 15 seconds for it to stop OpenCode and its
+server before SIGKILL.
 
+OpenCode counts as open on evidence, never on a timeout. After the launcher's
+`opening` stage, a Desktop launch is open once an OpenCode app process
+(`ai.opencode.desktop`) exists that started after the app began the launch; a CLI
+or V2 launch, which has no app, is open once the launcher has kept running two
+seconds after `opening`. With neither after 60 seconds the splash says "OpenCode is
+still starting" with the launcher's last output under "Show Details" and keeps
+waiting; it never says protected. A launcher that exits with a non-zero status
+after OpenCode opened, and that the app did not ask to stop, is shown as an error
+with its output. The app keeps the launcher's last 200 lines and its last
+`agent-guard-error` line only.
+
+- An engine that cannot answer `status --json` (installed by the AppleScript
+  applet), or has no version, is a legacy install. The splash shows "Updating Agent
+  Guard" and runs the bundled installer (`--archive … --gui --native-app`, no
+  `--projects`) before anything else. The app never starts a legacy launcher. A
+  `status` that is busy or times out is shown as an error to try again.
 - OpenCode already open and started by the app: the app brings it to the front.
 - OpenCode open but not started by the app: the splash offers "Quit and Reopen
   Protected". There is no way to continue unprotected.
@@ -39,16 +59,28 @@ app holds.
   Translocation, Downloads), the app offers to copy itself there and reopen. It
   copies, so a read-only source works; it removes the quarantine flag from the copy
   and requires the copy to pass `codesign --verify --strict` before it replaces
-  anything.
+  anything. If a copy is already in `~/Applications`, the app compares versions and
+  signing first: it never replaces a newer version, and never replaces a Developer
+  ID-signed app with an ad hoc one. It offers to open the installed one instead. The
+  swap keeps the old bundle under a backup name and puts it back, and checks that
+  it is back, if anything fails.
 
 Access lists `agent-guard list --json`: one row per entry with a Can change /
 Read only / Blocked menu, a remove button, and warnings for entries the engine
 reports as refused, missing or overridden by a DENY entry. "+" and drag and drop
-from Finder add files and folders. The Projects choice maps "Everything in my
-projects folder" to `list project off` and "Only the project I open" to
-`list project on`. The window reloads when the Guard List changes on disk. Changes
-apply the next time OpenCode opens; while OpenCode is open, "Quit and Reopen
-OpenCode" does that.
+from Finder add files and folders. The Projects choice works on the projects
+folder Setup added (remembered in preferences; with none remembered, the one ALLOW
+entry the list has, else the app asks). "Only the project I open" runs
+`list remove <projects folder>` then `list project on`. "Everything in my projects
+folder" runs `list add allow <projects folder>` then `list project off`. The
+selection shown comes from the list's `project` flag and whether the projects
+folder is under ALLOW (both on counts as everything; neither on selects nothing).
+OpenCode Desktop also keeps the folders you opened before
+(`agent-guard app-projects`), and they stay allowed either way; the window says so.
+If the latest reload failed, a banner says the list may be out of date, even while
+the last list is shown. The window reloads when the Guard List changes on disk.
+Changes apply the next time OpenCode opens; while OpenCode is open, "Quit and
+Reopen OpenCode" does that.
 
 Settings has "Install updates automatically" (default on), "Notify me when
 something is blocked" (default on) and a Health check that runs
@@ -60,14 +92,16 @@ and posts "Agent Guard blocked something" with an "Open Access" action for new
 `path-denied`, `path-protected`, `path-not-writable` and `command-denied` events,
 at most one a minute. Sessions can write that file, so it is untrusted: the app
 reads it without following links, ignores anything over 256 KiB, malformed or
-with a future timestamp, and only compares event codes and times.
+stamped more than 60 seconds ahead of the clock, and only compares event codes and
+times. The newest time it has seen never passes the clock, so a forged future
+record cannot hide later events.
 
 ## Engine interface
 
 The app uses these engine commands and nothing else: `agent-guard list`
 (`add`, `remove`, `project`), `status`, `update` (`--check`, `--no-prompt`),
 `update-check`, `cloud-login`, `doctor`, the bundled `detect.zsh`, the bundled
-`install.sh --archive … --gui --native-app --projects DIR`, and the launcher
+`install.sh --archive … --gui --native-app [--projects DIR]`, and the launcher
 `opencode-gui [--project PATH]…` with `AGENT_GUARD_APP=1`
 (and `AGENT_GUARD_APP_AUTO_UPDATE=1` when automatic updates are on). The app
 starts the launcher as its own child process, so it stays the responsible process
@@ -85,22 +119,31 @@ changes nothing.
   runs the bundled installer first.
 - Release build (Info.plist `AGTeamIdentifier` is a Team ID), automatic updates on,
   newer release: the app downloads `Agent-Guard-<V>.zip` and its `.sha256` over
-  HTTPS and checks, in order: the SHA-256 matches; the archive holds
+  HTTPS. The download stops as soon as it passes 200 MB (checked as the bytes
+  arrive), the volume must have room for it and its expansion, and `ditto`
+  expands it into a scratch folder that is watched and refused past 600 MB or
+  20,000 entries. It then checks, in order: the SHA-256 matches; the archive holds
   `Agent Guard.app`; the app's bundle ID is `io.github.ebrindley.agentguard` and
   its version is the release's and newer than the running one (so an older signed
   release cannot be replayed); and its code signature, checked with `SecStaticCode`
   in strict mode, satisfies
   `anchor apple generic and identifier "io.github.ebrindley.agentguard" and certificate leaf[subject.OU] = "<team id>"`.
-  Only then does it swap the bundle in one rename and relaunch. Any failure leaves
-  the running app alone and the launch continues.
+  Only then does it swap the bundle (the old one kept under a backup name, the
+  signature checked again at the final path, the old one put back and confirmed if
+  anything fails) and relaunch. Any failure leaves the running app alone and the
+  launch continues.
 - Development build (`AGTeamIdentifier` empty): the app runs `agent-guard update
   --no-prompt`, which updates the engine only.
 - Automatic updates off: the splash shows the version with Update and Not Now.
 
-The checksum comes from the same release as the archive, so it detects a damaged
-download, not a replaced release. Authenticity comes from the Developer ID
-signature and the Team ID in the requirement. The Team ID is a fact the app is
+The app update's checksum comes from the same release as the archive, so it detects
+a damaged download, not a replaced release. Authenticity comes from the Developer
+ID signature and the Team ID in the requirement. The Team ID is a fact the app is
 built with, not something it reads from the network.
+
+The engine archive inside the app is checked differently. `scripts/release.sh`
+embeds the archive's SHA-256 in `install.sh`, and the bootstrap checks
+`--archive` against that embedded digest, not against a `.sha256` file.
 
 ## Build
 
@@ -120,9 +163,11 @@ Swift package in `app/` (universal when the toolchain can), assembles
 Dock drops) and `Contents/Resources/engine/` (`install.sh`,
 `agent-guard-<V>.tar.gz`, its checksum and `detect.zsh`), runs
 `scripts/compile-icon.zsh` when it exists, signs with the hardened runtime and
-`profiles/opencode/assets/AgentGuard.entitlements`, and ends with
-`codesign --verify --strict`. Do not change `install.sh` or the archive after
-`release.sh` writes them: the bootstrap embeds the archive's hash.
+`profiles/opencode/assets/AgentGuard.entitlements`, and runs
+`codesign --verify --strict`. The app is assembled in a scratch folder and copied
+into `--out` only after it is signed and verified, so a failed build leaves the
+previous app alone. `install.sh` and the archive come from one `release.sh` run
+and must not be changed afterwards: `install.sh` embeds the archive's digest.
 
 Tests: `cd app && swift test`. The package has a library, `AgentGuardCore` (engine
 client, parsers, event file, updater checks), with all the unit tests, and the

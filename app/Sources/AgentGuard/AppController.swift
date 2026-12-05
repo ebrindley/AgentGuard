@@ -30,6 +30,10 @@ final class AppController {
     @ObservationIgnored var launchTask: Task<Void, Never>?
     @ObservationIgnored var launchActive = false
     @ObservationIgnored var launchOpened = false
+    /// Set when Agent Guard itself asked the launcher to stop.
+    @ObservationIgnored var stopRequested = false
+    @ObservationIgnored var openWatch: Task<Void, Never>?
+    @ObservationIgnored var diagnostics = LauncherDiagnostics()
     @ObservationIgnored var reopening = false
     @ObservationIgnored var lastProjects: [String] = []
     @ObservationIgnored var updateAnswer: CheckedContinuation<Bool, Never>?
@@ -87,6 +91,13 @@ final class AppController {
         guard alert.runModal() == .alertFirstButtonReturn else { return false }
         do {
             try await AppMover.install(from: Bundle.main.bundleURL, to: paths.installedApp)
+        } catch AppMover.Failure.refused(let refusal) {
+            // The installed copy is newer or better signed: keep it and offer to open it.
+            if Alerts.ask("Agent Guard is already in Applications", "\(refusal.message) Open that one instead?", yes: "Open Installed Agent Guard") {
+                relaunch(paths.installedApp)
+                return true
+            }
+            return false
         } catch {
             Alerts.show("Agent Guard could not move itself", error.localizedDescription, style: .warning)
             return false
@@ -238,18 +249,25 @@ final class AppController {
     // MARK: Quitting
 
     /// Quitting Agent Guard also quits OpenCode: OpenCode's output goes through
-    /// a pipe this app holds, and a closed pipe would break it.
+    /// a pipe this app holds, and a closed pipe would break it. The launcher gets
+    /// SIGTERM and up to 15 seconds to stop OpenCode and its server.
     func terminationReply() -> NSApplication.TerminateReply {
-        guard openCodeRunning else { return .terminateNow }
-        let alert = NSAlert()
-        alert.messageText = "Quit Agent Guard?"
-        alert.informativeText = "OpenCode will quit too. Save your work in OpenCode first."
-        alert.addButton(withTitle: "Quit Both")
-        alert.addButton(withTitle: "Cancel")
-        NSApp.activate()
-        guard alert.runModal() == .alertFirstButtonReturn else { return .terminateCancel }
+        guard openCodeRunning || launcher != nil else { return .terminateNow }
+        if openCodeRunning {
+            let alert = NSAlert()
+            alert.messageText = "Quit Agent Guard?"
+            alert.informativeText = "OpenCode will quit too. Save your work in OpenCode first."
+            alert.addButton(withTitle: "Quit Both")
+            alert.addButton(withTitle: "Cancel")
+            NSApp.activate()
+            guard alert.runModal() == .alertFirstButtonReturn else { return .terminateCancel }
+        }
+        launchTask?.cancel()
+        launchActive = false
         Task {
-            let quit = await quitOpenCode(timeout: 15)
+            await stopLauncher()
+            // The launcher normally takes OpenCode down with it; anything left is asked to quit.
+            let quit = await quitOpenCode(timeout: 5)
             if !quit {
                 Alerts.show("OpenCode did not quit", "Quit OpenCode yourself, then quit Agent Guard again.", style: .warning)
             }

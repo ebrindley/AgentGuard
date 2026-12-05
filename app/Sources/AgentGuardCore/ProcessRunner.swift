@@ -184,6 +184,9 @@ public struct LineBuffer: Sendable {
 public final class StreamingProcess: @unchecked Sendable {
     private let box = ProcessBox()
 
+    /// Lines waiting for the consumer; older ones are dropped beyond this.
+    public static let queuedLines = 500
+
     public init() {}
 
     public var isRunning: Bool { box.process.isRunning }
@@ -204,7 +207,9 @@ public final class StreamingProcess: @unchecked Sendable {
         p.standardOutput = outPipe
         p.standardError = errPipe
 
-        let (stream, continuation) = AsyncStream<ProcessEvent>.makeStream()
+        // A launcher that prints without end must not grow the queue: the newest
+        // lines win, and `.exited` is always the newest.
+        let (stream, continuation) = AsyncStream<ProcessEvent>.makeStream(bufferingPolicy: .bufferingNewest(Self.queuedLines))
         let readers = DispatchGroup()
         for (pipe, isOut) in [(outPipe, true), (errPipe, false)] {
             readers.enter()
@@ -242,4 +247,21 @@ public final class StreamingProcess: @unchecked Sendable {
 
     /// Asks the child to stop (SIGTERM, then SIGKILL after two seconds).
     public func terminate() { box.stop() }
+
+    /// SIGTERM, then waits up to `timeout` seconds for the child to exit (the
+    /// launcher uses the time to stop OpenCode and its server), then SIGKILL.
+    /// Returns true when the child exited on its own.
+    @discardableResult
+    public func stop(timeout: TimeInterval = 15) async -> Bool {
+        let process = box.process
+        guard process.isRunning else { return true }
+        process.terminate()
+        let deadline = Date().addingTimeInterval(timeout)
+        while process.isRunning, Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        guard process.isRunning else { return true }
+        kill(process.processIdentifier, SIGKILL)
+        return false
+    }
 }

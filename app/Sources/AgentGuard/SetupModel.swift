@@ -224,6 +224,7 @@ final class SetupModel {
             return
         }
         withAnimation(.smooth) { progress.finish() }
+        Preferences.projectsFolder = folder
         await applyChoices()
     }
 
@@ -237,8 +238,10 @@ final class SetupModel {
         stageText = "Saving your choices"
         let client = EngineClient(paths: paths)
         var failures: [String] = []
-        for provider in CloudProvider.allCases where cloudChoices[provider.rawValue] == true && presentCloud.contains(where: { $0.id == provider.rawValue }) {
-            do { try await client.setCloudLogin(provider, on: true) }
+        // Every choice is written, on and off, so a retry matches the switches as they are now.
+        for provider in CloudProvider.allCases {
+            guard let choice = cloudChoices[provider.rawValue], presentCloud.contains(where: { $0.id == provider.rawValue }) else { continue }
+            do { try await client.setCloudLogin(provider, on: choice) }
             catch { failures.append("\(provider.title) login: \(error.localizedDescription)") }
         }
         for path in extraDeny {

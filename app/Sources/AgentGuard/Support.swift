@@ -4,6 +4,13 @@ import SwiftUI
 enum Preferences {
     static let autoUpdate = "installUpdatesAutomatically"
     static let notifyBlocked = "notifyWhenBlocked"
+    static let projectsFolderKey = "projectsFolder"
+
+    /// The projects folder Setup added under ALLOW.
+    static var projectsFolder: String? {
+        get { UserDefaults.standard.string(forKey: projectsFolderKey) }
+        set { UserDefaults.standard.set(newValue, forKey: projectsFolderKey) }
+    }
 
     static func register() {
         UserDefaults.standard.register(defaults: [autoUpdate: true, notifyBlocked: true])

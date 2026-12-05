@@ -126,6 +126,164 @@ import Testing
         #expect(try FileManager.default.contentsOfDirectory(atPath: destination.deletingLastPathComponent().path) == ["Agent Guard.app"])
     }
 
+    private func makeApp(at app: URL, sign: Bool, version: String) async throws {
+        try await makeApp(at: app, sign: false)
+        let plist: [String: Any] = [
+            "CFBundleIdentifier": AppPaths.bundleID, "CFBundleExecutable": "AgentGuard", "CFBundlePackageType": "APPL",
+            "CFBundleShortVersionString": version,
+        ]
+        try (plist as NSDictionary).write(to: app.appending(path: "Contents/Info.plist"))
+        if sign {
+            let result = try await ProcessRunner.run(URL(fileURLWithPath: "/usr/bin/codesign"), ["--force", "--sign", "-", app.path])
+            #expect(result.status == 0)
+        }
+    }
+
+    @Test func moverNeverReplacesANewerInstalledApp() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "ag-move-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appending(path: "dmg/Agent Guard.app")
+        let destination = root.appending(path: "home/Applications/Agent Guard.app")
+        try await makeApp(at: source, sign: true, version: "1.0.0")
+        try await makeApp(at: destination, sign: true, version: "2.0.0")
+        await #expect(throws: AppMover.Failure.refused(.newerInstalled("2.0.0"))) {
+            try await AppMover.install(from: source, to: destination)
+        }
+        #expect(AppMover.Facts.read(destination).version == "2.0.0")
+        // The same version, or an older one installed, is replaced.
+        try FileManager.default.removeItem(at: destination)
+        try await makeApp(at: destination, sign: true, version: "0.9.0")
+        try await AppMover.install(from: source, to: destination)
+        #expect(AppMover.Facts.read(destination).version == "1.0.0")
+    }
+
+    @Test func refusalRules() {
+        let adHoc = AppMover.Facts(version: "1.0.0", adHoc: true, teamID: nil)
+        let developer = AppMover.Facts(version: "1.0.0", adHoc: false, teamID: "ABCDE12345")
+        #expect(AppMover.refusal(source: adHoc, installed: developer) == .developerIDInstalled)
+        #expect(AppMover.refusal(source: developer, installed: developer) == nil)
+        #expect(AppMover.refusal(source: developer, installed: adHoc) == nil)
+        #expect(AppMover.refusal(source: adHoc, installed: adHoc) == nil)
+        let newer = AppMover.Facts(version: "1.0.1", adHoc: false, teamID: "ABCDE12345")
+        #expect(AppMover.refusal(source: developer, installed: newer) == .newerInstalled("1.0.1"))
+        #expect(AppMover.refusal(source: AppMover.Facts(version: nil, adHoc: false, teamID: nil), installed: newer) == nil)
+    }
+
+    @Test func factsReadAnAdHocSignature() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "ag-facts-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = root.appending(path: "Agent Guard.app")
+        try await makeApp(at: app, sign: true, version: "3.1.4")
+        let facts = AppMover.Facts.read(app)
+        #expect(facts.version == "3.1.4")
+        #expect(facts.adHoc)
+        #expect(!facts.developerSigned)
+    }
+
+    private func marker(_ bundle: URL) -> String? { try? String(contentsOf: bundle.appending(path: "marker"), encoding: .utf8) }
+
+    private func makeBundle(_ url: URL, marker text: String) throws {
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        try text.write(to: url.appending(path: "marker"), atomically: true, encoding: .utf8)
+    }
+
+    private struct Injected: Error, LocalizedError { var errorDescription: String? { "injected failure." } }
+
+    @Test func swapPutsTheNewBundleInPlaceAndLeavesNoBackup() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "ag-swap-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let destination = root.appending(path: "Applications/Agent Guard.app")
+        let staged = root.appending(path: "work/new.app")
+        try makeBundle(destination, marker: "old")
+        try makeBundle(staged, marker: "new")
+        try BundleSwap.replace(destination, with: staged)
+        #expect(marker(destination) == "new")
+        #expect(try FileManager.default.contentsOfDirectory(atPath: destination.deletingLastPathComponent().path) == ["Agent Guard.app"])
+    }
+
+    @Test func aFailedCheckRestoresTheOriginalBundle() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "ag-swap-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let destination = root.appending(path: "Applications/Agent Guard.app")
+        let staged = root.appending(path: "work/new.app")
+        try makeBundle(destination, marker: "old")
+        try makeBundle(staged, marker: "new")
+        var seen: String?
+        do {
+            try BundleSwap.replace(destination, with: staged) { installed in
+                seen = marker(installed)
+                throw Injected()
+            }
+            Issue.record("the swap should have failed")
+        } catch let failure as BundleSwap.Failure {
+            #expect(failure.restored)
+            #expect(failure.reason == "injected failure.")
+        }
+        #expect(seen == "new")
+        #expect(marker(destination) == "old")
+        #expect(try FileManager.default.contentsOfDirectory(atPath: destination.deletingLastPathComponent().path) == ["Agent Guard.app"])
+    }
+
+    @Test func aFailedCheckOnAFreshInstallRemovesTheNewBundle() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "ag-swap-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let destination = root.appending(path: "Applications/Agent Guard.app")
+        let staged = root.appending(path: "work/new.app")
+        try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try makeBundle(staged, marker: "new")
+        #expect(throws: BundleSwap.Failure.self) {
+            try BundleSwap.replace(destination, with: staged) { _ in throw Injected() }
+        }
+        #expect(!FileManager.default.fileExists(atPath: destination.path))
+    }
+
+    private func zipFixture(files: Int, bytesEach: Int) async throws -> (root: URL, archive: URL) {
+        let root = FileManager.default.temporaryDirectory.appending(path: "ag-zip-\(UUID().uuidString)")
+        let content = root.appending(path: "content")
+        try FileManager.default.createDirectory(at: content, withIntermediateDirectories: true)
+        for i in 0..<files { try Data(repeating: 0x41, count: bytesEach).write(to: content.appending(path: "f\(i)")) }
+        let archive = root.appending(path: "a.zip")
+        let result = try await ProcessRunner.run(URL(fileURLWithPath: "/usr/bin/ditto"), ["-c", "-k", content.path, archive.path])
+        #expect(result.status == 0)
+        return (root, archive)
+    }
+
+    @Test func unpackAcceptsAnArchiveWithinTheLimits() async throws {
+        let (root, archive) = try await zipFixture(files: 4, bytesEach: 1000)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let out = root.appending(path: "out")
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        try await SelfUpdate.unpack(archive, into: out, limits: .init(maxBytes: 1_000_000, maxEntries: 50))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: out.path).count == 4)
+    }
+
+    @Test func unpackRefusesTooManyEntries() async throws {
+        let (root, archive) = try await zipFixture(files: 30, bytesEach: 10)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let out = root.appending(path: "out")
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        await #expect(throws: SelfUpdate.Failure.badArchive("it is too large when unpacked")) {
+            try await SelfUpdate.unpack(archive, into: out, limits: .init(maxBytes: 1_000_000, maxEntries: 10))
+        }
+    }
+
+    @Test func unpackRefusesTooManyBytes() async throws {
+        let (root, archive) = try await zipFixture(files: 4, bytesEach: 2_000_000)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let out = root.appending(path: "out")
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        await #expect(throws: SelfUpdate.Failure.badArchive("it is too large when unpacked")) {
+            try await SelfUpdate.unpack(archive, into: out, limits: .init(maxBytes: 1_000_000, maxEntries: 100))
+        }
+    }
+
+    @Test func downloadsAreOverHTTPSOnly() async {
+        let file = FileManager.default.temporaryDirectory.appending(path: "ag-dl-\(UUID().uuidString)")
+        await #expect(throws: SelfUpdate.Failure.download("not an HTTPS address")) {
+            try await SelfUpdate.download(URL(string: "http://example.com/x")!, to: file, maxBytes: 10)
+        }
+    }
+
     @Test func moverOffersOnlyOutsideApplications() {
         let paths = AppPaths(home: URL(fileURLWithPath: "/Users/me"))
         #expect(AppMover.shouldOffer(bundle: URL(fileURLWithPath: "/Volumes/Agent Guard/Agent Guard.app"), paths: paths))

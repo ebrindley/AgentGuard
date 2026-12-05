@@ -21,6 +21,8 @@ final class LaunchModel {
         /// A dropped folder needs "@project" under ALLOW; Access fixes it.
         case projectOff(String)
         case failure(String, details: String?)
+        /// No sign of OpenCode a minute after the launcher said it was opening.
+        case stillStarting(details: String)
     }
 
     static let titles = [

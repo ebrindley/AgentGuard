@@ -8,18 +8,42 @@ struct AccessView: View {
     var body: some View {
         VStack(spacing: 0) {
             if let list = model.list {
+                if let error = model.loadError {
+                    // The list on screen is the last one read; say so while a reload is failing.
+                    HStack(spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                        Text("The list could not be refreshed, so this may be out of date. \(error)")
+                            .font(.callout)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 8)
+                        Button("Try Again") { Task { await model.reload() } }
+                    }
+                    .padding(10)
+                    .background(.orange.opacity(0.15))
+                    .accessibilityElement(children: .combine)
+                }
                 Form {
                     Section {
-                        Picker("Projects", selection: Binding(
-                            get: { list.project },
-                            set: { value in Task { await model.setProject(value) } })
+                        Picker("Projects", selection: Binding<ProjectsScope?>(
+                            get: { model.scope == .neither ? nil : model.scope },
+                            set: { value in if let value { Task { await model.select(value) } } })
                         ) {
-                            Text("Everything in my projects folder").tag(false)
-                            Text("Only the project I open").tag(true)
+                            Text("Everything in my projects folder").tag(Optional(ProjectsScope.everything))
+                            Text("Only the project I open").tag(Optional(ProjectsScope.onlyOpened))
                         }
                         .pickerStyle(.radioGroup)
+                        if let folder = model.projectsFolder {
+                            LabeledContent("Projects folder", value: PathDisplay.abbreviated(folder))
+                        }
+                        if model.scope == .neither {
+                            Text("Neither choice is on, so only the other folders below can be changed.")
+                                .foregroundStyle(.secondary)
+                        }
+                        Button("Choose projects folder…") { Task { await model.chooseProjectsFolder() } }
                     } header: {
                         Text("Projects")
+                    } footer: {
+                        Text("OpenCode Desktop also keeps folders you have opened before (agent-guard app-projects), and they stay allowed.")
                     }
                     Section {
                         if list.entries.isEmpty {

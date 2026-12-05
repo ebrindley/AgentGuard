@@ -12,21 +12,41 @@ extension AppController {
         guard !launchActive else { return }
         launchActive = true
         launchOpened = false
+        stopRequested = false
         lastProjects = projects
         launch.reset()
         showSplash()
         launchTask = Task { await runLaunch(projects: projects) }
     }
 
-    /// The user closed the splash before OpenCode opened.
+    /// The user closed the splash before OpenCode opened. The launcher gets
+    /// SIGTERM and up to 15 seconds to stop OpenCode and its server.
     func cancelLaunch() {
         launchTask?.cancel()
+        openWatch?.cancel()
         launchActive = false
         if let waiting = updateAnswer {
             updateAnswer = nil
             waiting.resume(returning: false)
         }
-        if !launchOpened { launcher?.terminate() }
+        if !launchOpened, let child = launcher {
+            stopRequested = true
+            Task { await child.stop(timeout: 15) }
+        }
+    }
+
+    /// From the "still starting" notice.
+    func stopStartingOpenCode() {
+        cancelLaunch()
+        windows.close("splash")
+    }
+
+    /// Stops the launcher for a quit: SIGTERM, up to 15 seconds, then SIGKILL.
+    func stopLauncher() async {
+        guard let child = launcher else { return }
+        stopRequested = true
+        openWatch?.cancel()
+        await child.stop(timeout: 15)
     }
 
     private func endWithProblem(_ problem: LaunchModel.Problem) {
@@ -63,11 +83,25 @@ extension AppController {
     /// True to go on with the launch; false when the launch ended (a problem is
     /// shown, the user cancelled, or the app is relaunching).
     private func agentGuardUpdateStep() async -> Bool {
-        let status = try? await engine.status()
-        if let installed = status?.version ?? status?.tag, let bundled, AGVersion.isOlder(installed, than: bundled.version) {
-            launch.setDetail(0, "Installing Agent Guard \(bundled.version)")
+        let result: Result<EngineStatus, any Error>
+        do { result = .success(try await engine.status()) } catch { result = .failure(error) }
+        let status = try? result.get()
+        switch EngineAssessment.assess(result, bundledVersion: bundled?.version) {
+        case .ready:
+            break
+        case .install:
+            // An engine from before the native app, or an older one: the
+            // bundled installer runs first, and its launcher is never started.
+            guard let bundled else {
+                endWithProblem(.failure("Agent Guard needs to update itself, but this copy has no installer. Download Agent Guard again.", details: nil))
+                return false
+            }
+            launch.setDetail(0, "Updating Agent Guard")
             guard await runBundledInstaller(bundled) else { return false }
             launch.setDetail(0, nil)
+        case .unreadable:
+            endWithProblem(.failure("Agent Guard could not read its own state. Try again in a moment.", details: nil))
+            return false
         }
         if let current = status?.updateCheck, current != (Preferences.autoUpdateEnabled ? "on" : "off") {
             try? await engine.setUpdateCheck(Preferences.autoUpdateEnabled)
@@ -137,13 +171,13 @@ extension AppController {
 
     private func runBundledInstaller(_ bundled: BundledEngine) async -> Bool {
         let child = StreamingProcess()
-        var log: [String] = []
+        var log = LauncherDiagnostics()
         var status: Int32 = -1
         do {
             for await event in try child.start(EngineClient.zsh, bundled.installArguments(), environment: BundledEngine.environment) {
                 switch event {
                 case .stdout(let line), .stderr(let line):
-                    if log.count < 400 { log.append(line) }
+                    log.record(line)
                 case .exited(let s): status = s
                 }
             }
@@ -152,8 +186,8 @@ extension AppController {
             return false
         }
         guard status == 0 else {
-            let message = log.last { !$0.isEmpty } ?? "The Agent Guard update stopped with status \(status)."
-            endWithProblem(.failure(message, details: log.joined(separator: "\n")))
+            let message = log.lastLine ?? "The Agent Guard update stopped with status \(status)."
+            endWithProblem(.failure(message, details: log.text))
             return false
         }
         return true
@@ -163,10 +197,13 @@ extension AppController {
 
     private func runLauncher(projects: [String]) async {
         launch.activate(1)
+        let mode = OpenDetector.mode(for: try? await engine.status())
         let watcher = BlockWatcher(url: paths.eventsLog) { Notifier.shared.postBlocked() }
         blockWatcher = watcher
+        diagnostics = LauncherDiagnostics()
         let child = StreamingProcess()
         let events: AsyncStream<ProcessEvent>
+        let startedAt = Date()
         do {
             events = try child.start(
                 paths.launcher, EngineClient.launcherArguments(projects: projects),
@@ -178,34 +215,23 @@ extension AppController {
         }
         launcher = child
 
-        var failure: (code: EngineLine.ErrorCode, message: String)?
-        var output: [String] = []
         var sawOpening = false
-        var openWatch: Task<Void, Never>?
         for await event in events {
             switch event {
             case .stdout(let line), .stderr(let line):
-                switch StageParser.parse(line) {
-                case .stage(let id):
+                // The ring keeps the last lines and the last protocol error only,
+                // so a long session adds nothing to memory.
+                if case .stage(let id) = diagnostics.record(line) {
                     if id == "opening", !sawOpening {
                         sawOpening = true
-                        openWatch = Task { await self.waitUntilOpen(child) }
+                        openWatch = Task { await self.waitUntilOpen(child, mode: mode, startedAt: startedAt) }
                     }
                     handleStage(id)
-                case .error(let code, let message):
-                    failure = (code, message)
-                    output.append(line)
-                case .other(let text):
-                    // OpenCode's own output after it opens is not kept.
-                    if !launchOpened, !text.isEmpty {
-                        output.append(text)
-                        if output.count > 80 { output.removeFirst() }
-                    }
                 }
             case .exited(let status):
                 openWatch?.cancel()
                 launcher = nil
-                launcherExited(status: status, failure: failure, output: output, sawOpening: sawOpening)
+                launcherExited(status: status, sawOpening: sawOpening)
             }
         }
     }
@@ -228,21 +254,45 @@ extension AppController {
         }
     }
 
-    /// OpenCode counts as open once its app is running, or after 20 seconds with
-    /// the launcher still alive.
-    private func waitUntilOpen(_ child: StreamingProcess) async {
-        for _ in 0..<80 {
-            if Task.isCancelled { return }
-            if !NSRunningApplication.runningApplications(withBundleIdentifier: AppPaths.openCodeBundleID).isEmpty { break }
+    /// OpenCode counts as open only on evidence (see `OpenDetector`), never on a
+    /// timeout. After a minute without it the splash says it is still starting
+    /// and shows the launcher's output; the wait goes on.
+    private func waitUntilOpen(_ child: StreamingProcess, mode: OpenDetector.Mode, startedAt: Date) async {
+        let detector = OpenDetector(mode: mode, openingAt: Date())
+        var showingStill = false
+        while !Task.isCancelled {
+            let verdict = detector.verdict(
+                now: Date(), launcherRunning: child.isRunning,
+                appStartedAfterLaunch: openCodeStarted(after: startedAt))
+            switch verdict {
+            case .open:
+                if child.isRunning { didOpen() }
+                return
+            case .stillStarting:
+                if !showingStill {
+                    showingStill = true
+                    launch.setDetail(3, "Still starting…")
+                }
+                let problem = LaunchModel.Problem.stillStarting(details: diagnostics.text)
+                if launch.problem != problem { launch.problem = problem }
+            case .waiting:
+                break
+            }
             try? await Task.sleep(for: .milliseconds(250))
         }
-        guard !Task.isCancelled, child.isRunning else { return }
-        didOpen()
+    }
+
+    /// An OpenCode app process that began after Agent Guard started this launch.
+    private func openCodeStarted(after date: Date) -> Bool {
+        NSRunningApplication.runningApplications(withBundleIdentifier: AppPaths.openCodeBundleID)
+            .contains { ($0.launchDate ?? .distantPast) >= date.addingTimeInterval(-1) }
     }
 
     private func didOpen() {
+        guard !launchOpened else { return }
         launchOpened = true
         launchActive = false
+        launch.problem = nil
         launch.setDetail(3, nil)
         launch.complete(through: 3)
         openCodeRunning = true
@@ -255,28 +305,47 @@ extension AppController {
         }
     }
 
-    private func launcherExited(
-        status: Int32, failure: (code: EngineLine.ErrorCode, message: String)?, output: [String], sawOpening: Bool
-    ) {
+    private func launcherExited(status: Int32, sawOpening: Bool) {
         blockWatcher?.stop()
         blockWatcher = nil
-        if launchOpened || (status == 0 && sawOpening) {
-            // OpenCode quit.
+        let requested = stopRequested
+        var failureMessage: String?
+        var failureCode: EngineLine.ErrorCode?
+        if case .error(let code, let message) = diagnostics.lastError {
+            failureCode = code
+            failureMessage = message
+        }
+
+        if launchOpened {
+            // OpenCode quit. A non-zero status the user did not ask for is an error.
             launchOpened = false
             launchActive = false
             openCodeRunning = false
             menuBarVisible = false
+            if status != 0, !requested {
+                launch.fail(3)
+                launch.problem = .failure(
+                    failureMessage ?? "OpenCode stopped unexpectedly (status \(status)).", details: diagnostics.text)
+                showSplash()
+                return
+            }
+            windows.close("splash")
+            evaluateQuit()
+            return
+        }
+        if status == 0, sawOpening {
+            launchActive = false
             windows.close("splash")
             evaluateQuit()
             return
         }
         guard launchActive else { return }  // cancelled by the user
-        let message = failure?.message ?? output.last ?? "OpenCode stopped before it opened."
-        switch failure?.code {
+        let message = failureMessage ?? diagnostics.lastLine ?? "OpenCode stopped before it opened."
+        switch failureCode {
         case .openCodeRunning: endWithProblem(.openCodeRunning(message))
         case .openCodeMissing: endWithProblem(.openCodeMissing(message))
         case .projectOff: endWithProblem(.projectOff(message))
-        default: endWithProblem(.failure(message, details: output.joined(separator: "\n")))
+        default: endWithProblem(.failure(message, details: diagnostics.text))
         }
     }
 

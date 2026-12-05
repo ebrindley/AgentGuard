@@ -32,6 +32,8 @@ final class AccessModel {
     /// Items chosen with + or dropped, waiting for the user to pick what they can do.
     var pending: [URL] = []
     var dropTargeted = false
+    /// The projects folder Setup added to ALLOW, remembered in preferences.
+    var rememberedFolder: String? = Preferences.projectsFolder
 
     @ObservationIgnored private var monitor: FileChangeMonitor?
     @ObservationIgnored private var reloadPending = false
@@ -84,8 +86,33 @@ final class AccessModel {
         }
     }
 
-    func setProject(_ on: Bool) async {
-        await perform { _ = try await self.engine.setProject(on) }
+    // MARK: Projects
+
+    /// The remembered folder, or the one ALLOW entry the list has (the one Setup added).
+    var projectsFolder: String? {
+        list.flatMap { ProjectsFolder.recover(remembered: rememberedFolder, list: $0) }
+    }
+
+    /// What the engine's list says now: the `project` flag and whether the projects folder is under ALLOW.
+    var scope: ProjectsScope? {
+        list.map { ProjectsFolder.scope(of: $0, folder: projectsFolder) }
+    }
+
+    func select(_ choice: ProjectsScope) async {
+        if choice == .everything, projectsFolder == nil {
+            await chooseProjectsFolder()
+            guard projectsFolder != nil else { return }
+        }
+        guard let folder = projectsFolder, let list else { return }
+        let allowed = ProjectsFolder.isAllowed(folder, in: list)
+        await perform { try await self.engine.applyProjectsScope(choice, folder: folder, folderAllowed: allowed) }
+    }
+
+    func chooseProjectsFolder() async {
+        guard let url = await Pickers.chooseFolder(
+            message: "Choose the folder that holds your projects.", prompt: "Choose") else { return }
+        rememberedFolder = url.path
+        Preferences.projectsFolder = url.path
     }
 
     private func perform(_ work: () async throws -> Void) async {

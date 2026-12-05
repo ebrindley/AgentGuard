@@ -54,7 +54,8 @@ private func event(_ t: Int, _ code: String) -> String {
     @Test func futureTimestampsAreIgnored() {
         let far = now + 24 * 3600 * 1000
         #expect(GuardEvents.parse(fileJSON(event(far, "path-denied")), nowMs: now).isEmpty)
-        #expect(GuardEvents.parse(fileJSON(event(now + 1000, "path-denied")), nowMs: now).count == 1)
+        #expect(GuardEvents.parse(fileJSON(event(now + 61_000, "path-denied")), nowMs: now).isEmpty)
+        #expect(GuardEvents.parse(fileJSON(event(now + 59_000, "path-denied")), nowMs: now).count == 1)
     }
 
     @Test func sizeCapAndEventCap() {
@@ -134,6 +135,29 @@ private func notify(_ policy: inout BlockNotificationPolicy, _ events: [GuardEve
         var p = BlockNotificationPolicy(baseline: [])
         #expect(!notify(&p, [GuardEvent(timestamp: 10, code: "unguarded")], t0))
         #expect(notify(&p, [GuardEvent(timestamp: 10, code: "unguarded"), GuardEvent(timestamp: 20, code: "path-denied")], t0))
+    }
+
+    @Test func lastSeenNeverPassesTheClockAndAnAheadRecordNotifiesOnce() {
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+        let nowMs = 1_700_000_000_000
+        var p = BlockNotificationPolicy(baseline: [], now: t0)
+        let ahead = GuardEvent(timestamp: nowMs + 30_000, code: "path-denied")
+        #expect(notify(&p, [ahead], t0))
+        #expect(p.lastSeen == nowMs)
+        // The same record again, after the rate limit: not a new event.
+        #expect(!notify(&p, [ahead], t0.addingTimeInterval(61)))
+        // A real event just after it is still seen.
+        let real = GuardEvent(timestamp: nowMs + 62_000, code: "command-denied")
+        #expect(notify(&p, [ahead, real], t0.addingTimeInterval(120)))
+    }
+
+    @Test func aBaselineAheadOfTheClockDoesNotHideLaterEvents() {
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+        let nowMs = 1_700_000_000_000
+        var p = BlockNotificationPolicy(baseline: [GuardEvent(timestamp: nowMs + 50_000, code: "path-denied")], now: t0)
+        #expect(p.lastSeen == nowMs)
+        #expect(notify(&p, [GuardEvent(timestamp: nowMs + 50_000, code: "path-denied"),
+                            GuardEvent(timestamp: nowMs + 1_000, code: "path-denied")], t0.addingTimeInterval(5)))
     }
 
     @Test func emptyAndOlderContentDoesNothing() {

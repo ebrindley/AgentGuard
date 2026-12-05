@@ -130,22 +130,32 @@ private struct ProblemView: View {
                     .controlSize(.large)
             case .failure(let message, let details):
                 text("Agent Guard could not open OpenCode.", message)
-                if let details, !details.isEmpty {
-                    DisclosureGroup("Show Details", isExpanded: $model.showDetails) {
-                        ScrollView {
-                            Text(details)
-                                .font(.system(.caption, design: .monospaced))
-                                .textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        .frame(maxHeight: 120)
-                    }
-                    .font(.callout)
-                }
+                detailsView(details)
                 Button("Try Again") { controller.retryLaunch() }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)
+            case .stillStarting(let details):
+                text("OpenCode is still starting.", "Agent Guard has not seen it open yet, so it is not calling it protected. It keeps waiting.")
+                detailsView(details)
+                Button("Stop") { controller.stopStartingOpenCode() }
+                    .controlSize(.large)
             }
+        }
+    }
+
+    @ViewBuilder
+    private func detailsView(_ details: String?) -> some View {
+        if let details, !details.isEmpty {
+            DisclosureGroup("Show Details", isExpanded: $model.showDetails) {
+                ScrollView {
+                    Text(details)
+                        .font(.system(.caption, design: .monospaced))
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxHeight: 120)
+            }
+            .font(.callout)
         }
     }
 
