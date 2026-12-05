@@ -128,6 +128,7 @@ Run these commands from Terminal outside an agent session:
 | `agent-guard update --check` | Check for a newer stable release without installing |
 | `agent-guard update-check [on\|off]` | Show or change startup update checks |
 | `agent-guard app-projects [remove PATH]` | List or forget the folders `@project` grants OpenCode Desktop |
+| `agent-guard list [add allow\|readonly\|deny PATH\|remove PATH\|project on\|off] [--json]` | Show or edit the Guard List |
 | `agent-guard uninstall` | Remove the guard; retain `~/Agent Guard` |
 
 `update` follows stable releases and leaves a newer installed version unchanged.
@@ -161,6 +162,7 @@ are documented in [operations](docs/OPERATIONS.md#commands).
 
 - [User guide](docs/USAGE.md): configuration and agent-specific usage.
 - [Operations](docs/OPERATIONS.md): installation, migrations, diagnostics and recovery.
+- [App](docs/APP.md): the native app, its update checks and how to build it.
 - [Development](docs/DEVELOPMENT.md): tests and release building.
 - [Security policy](SECURITY.md): full boundaries, limitations and private reporting.
 - [Threat model](docs/THREAT-MODEL.md): trust assumptions and the damage classes the guard addresses.

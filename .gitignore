@@ -2,6 +2,8 @@
 test/.run-*/
 backlog/archive/
 dist/
+app/.build/
+app/.swiftpm/
 !engine/vendor/cc-safety-net/dist/
 !engine/vendor/cc-safety-net/dist/**
 !test/fixtures/installs/*/vendor/cc-safety-net/dist/
