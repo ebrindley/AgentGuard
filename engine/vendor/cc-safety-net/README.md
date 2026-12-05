@@ -61,6 +61,24 @@ CC Safety Net (Coding CLI Safety Net) blocks destructive commands and access to 
   <img src="https://ccsafetynet.com/go/fastaitoken/view?from=readme" alt="" width="1" height="1">
 </p>
 
+<br>
+
+<p>
+  <a href="https://ccsafetynet.com/go/ohmygpt?from=readme"><picture><source media="(prefers-color-scheme: dark)" srcset="./.github/assets/ohmygpt-logo-dark.png"><source media="(prefers-color-scheme: light)" srcset="./.github/assets/ohmygpt-logo-light.png"><img alt="OhMyGPT" src="./.github/assets/ohmygpt-logo-light.png" height="32"></picture></a>
+  <br>
+  <sub><a href="https://ccsafetynet.com/go/ohmygpt?from=readme">Since 2023 | Claude / GPT / Gemini / DeepSeek / Grok Official Relay API · Confidential Computing Attestation · Smart Routing · Zero Data Collection · Corporate Invoicing</a></sub>
+  <img src="https://ccsafetynet.com/go/ohmygpt/view?from=readme" alt="" width="1" height="1">
+</p>
+
+<br>
+
+<p>
+  <a href="https://ccsafetynet.com/go/sidrune?from=readme"><picture><source media="(prefers-color-scheme: dark)" srcset="./.github/assets/sidrune-logo-dark.png"><source media="(prefers-color-scheme: light)" srcset="./.github/assets/sidrune-logo-light.png"><img alt="Sidrune AI" src="./.github/assets/sidrune-logo-light.png" height="32"></picture></a>
+  <br>
+  <sub><a href="https://ccsafetynet.com/go/sidrune?from=readme">Serving 1,000+ enterprise customers worldwide. Get production-grade Claude at 15% of list price, with up to 13.5% rebates for enterprise customers and resellers.</a></sub>
+  <img src="https://ccsafetynet.com/go/sidrune/view?from=readme" alt="" width="1" height="1">
+</p>
+
 </details>
 
 ## How it works
@@ -116,7 +134,13 @@ CC Safety Net supports these coding agent CLIs on Windows, macOS, and Linux.
 
 ## Quick start
 
-You need Node.js 22 or higher. Install into the coding CLIs on this machine, then check that protection is working:
+You need Node.js 22 or higher. Paste this into your coding agent and it installs CC Safety Net for itself:
+
+```text
+Read https://ccsafetynet.com/install.md and follow it to install CC Safety Net.
+```
+
+Or install into the coding CLIs on this machine yourself, then check that protection is working:
 
 ```bash
 npx -y cc-safety-net@latest install
