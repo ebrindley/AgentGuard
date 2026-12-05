@@ -196,21 +196,43 @@ try {
   console.log('ok   add to a section that already lists the path touches no other line');
 
   // Paths are compared lexically: . and .. and repeated slashes do not make a different entry.
-  put(`ALLOW\n~/Projects/./app\n${p('Projects//other/')}\n`);
+  put(`ALLOW\n~/Projects/./app\n${p('Projects')}//other/\n`);
   r = ag('add', 'allow', p('Projects/app'), '--json');
   assert.equal(r.json.changed, false);
   assert.equal(r.json.entry.path, p('Projects/app'));
-  r = ag('add', 'deny', p('Projects/ref/../app'), '--json');
+  r = ag('add', 'deny', `${p('Projects')}/ref/../app`, '--json');
   assert.deepEqual([r.status, r.json.changed], [0, true]);
-  assert.equal(get(), `ALLOW\n${p('Projects//other/')}\n\nDENY\n${p('Projects/ref/../app')}\n`, 'the ALLOW spelling is the one that moved');
+  assert.equal(get(), `ALLOW\n${p('Projects')}//other/\n\nDENY\n${p('Projects')}/ref/../app\n`, 'the ALLOW spelling is the one that moved');
   r = ag('--json');
   assert.deepEqual(r.json.entries.map((x) => x.path), [p('Projects/other'), p('Projects/app')]);
-  r = ag('remove', p('Projects/./other'), '--json');
+  r = ag('remove', `${p('Projects')}/./other`, '--json');
   assert.equal(r.json.changed, true);
-  r = ag('remove', p('Projects/x/../app'), '--json');
+  r = ag('remove', `${p('Projects')}/x/../app`, '--json');
   assert.equal(r.json.changed, true);
   assert.equal(get(), 'ALLOW\n\nDENY\n');
   console.log('ok   add, move and remove compare paths lexically');
+
+  // Two spellings with one lexical key that resolve differently are different entries.
+  mkdirSync(p('Work/team/subdir/private'), { recursive: true });
+  mkdirSync(p('Work/private'), { recursive: true });
+  symlinkSync(p('Work/team/subdir'), p('Work/link'));
+  put(`ALLOW\n${p('Work')}\n\nDENY\n${p('Work/private')}\n${p('Work')}/link/../private\n`);
+  r = ag('remove', p('Work/private'), '--json');
+  assert.equal(r.json.changed, true);
+  assert.equal(get(), `ALLOW\n${p('Work')}\n\nDENY\n${p('Work')}/link/../private\n`, 'only the line that resolves there goes');
+  r = ag('add', 'readonly', p('Work/private'), '--json');
+  assert.equal(r.json.changed, true);
+  assert.equal(get(), `ALLOW\n${p('Work')}\n\nDENY\n${p('Work')}/link/../private\n\nREAD ONLY\n${p('Work/private')}\n`, 'the other spelling is not moved');
+  r = ag('add', 'deny', p('Work/private'), '--json');
+  assert.equal(get(), `ALLOW\n${p('Work')}\n\nDENY\n${p('Work')}/link/../private\n${p('Work/private')}\n\nREAD ONLY\n`, 'it is a different entry, so the move happened and the DENY line was added');
+  console.log('ok   remove and move leave a line that shares the key but resolves elsewhere');
+
+  // A path already listed reports the stored line as list shows it.
+  put(`DENY\n"${p('Projects/not yet')}"\n`);
+  r = ag('add', 'deny', p('Projects/not yet'), '--json');
+  assert.deepEqual(r.json, { ok: true, changed: false, entry: { section: 'deny', text: `"${p('Projects/not yet')}"`, path: p('Projects/not yet'), exists: false, issue: 'missing' } });
+  assert.deepEqual(r.json.entry, ag('--json').json.entries[0]);
+  console.log('ok   a no-op add reports the stored line as list shows it');
 
   // A list the launcher refuses can be repaired: remove takes a path with a tab, and a path that is not absolute.
   put(`ALLOW\n${p('Projects/tab\tname')}\nrelative/dir\n${p('Projects/app')}\n`);
@@ -238,6 +260,16 @@ try {
   r = ag('remove', p('Projects', odd2[0]), '--json');
   assert.equal(r.json.changed, true);
   console.log('ok   JSON carries names with U+001F, quotes, control characters and backslashes');
+
+  // A NUL byte in a line is escaped like any control character.
+  writeFileSync(list, Buffer.concat([Buffer.from('ALLOW\n'), Buffer.from(p('Projects/app')), Buffer.from([0]), Buffer.from('\n')]));
+  r = ag('--json');
+  assert.equal(r.json.entries[0].text, `${p('Projects/app')}\u0000`);
+  assert.equal(r.json.entries[0].path, `${p('Projects/app')}\u0000`);
+  r = ag();
+  assert.equal(r.status, 0);
+  put('ALLOW\n');
+  assert.equal(ag().stdout, '', 'an empty list prints nothing');
 
   // text is the line as written; only the line end goes.
   put(`ALLOW\n  ~/Projects/app \t\r\n"${p('Projects/with space')}"\n`);

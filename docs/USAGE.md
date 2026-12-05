@@ -429,8 +429,10 @@ agent-guard list project on|off                   # uncomment or comment @projec
   `refused-essential`, `refused-sensitive`, `not-absolute`, `missing` (ALLOW
   only) or `has-tab`; a missing DENY or READ ONLY path is added. The line goes
   after the last non-blank line of its section, and the heading is created at the
-  end of the file when it is absent. Paths are compared as `path` is read, so
-  `~/Projects/./app` and `~/Projects/app` are one path. A path already listed
+  end of the file when it is absent. Two lines are one path when `path` reads the
+  same and they resolve to the same place, links followed as the launcher follows
+  them, so `~/Projects/./app` and `~/Projects/app` are one path but `~/Work/link/../x`
+  and `~/Work/x` are two. `remove` uses the same test. A path already listed
   under the section changes nothing, and no other line is touched, even when
   another section lists it too. A path that is not in the section is moved from
   the sections that list it.

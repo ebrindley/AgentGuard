@@ -357,7 +357,7 @@ lg_js() {
   s=${s//\\/\\\\}
   s=${s//\"/\\\"}
   if [[ $s == *[[:cntrl:]]* ]]; then
-    for n in {1..31}; do
+    for n in {0..31}; do
       s=${s//${(#)n}/$(printf '\\u%04x' $n)}
     done
   fi
@@ -411,7 +411,7 @@ lg_list() {
     print -r -- "{\"ok\":true,\"path\":$REPLY,\"project\":$( (( project )) && print true || print false ),\"entries\":[${(j:,:)ents}],\"overrides\":[${(j:,:)ovs}]}" | /usr/bin/jq -c .
   else
     (( ! project )) || print -r -- '@project on'
-    print -rl -- $rows
+    (( ! $#rows )) || print -rl -- $rows
   fi
 }
 
@@ -432,6 +432,15 @@ lg_arg() {  # PATH add|remove
     lg_key=$p
   fi
   REPLY=$p
+}
+
+# Whether line I lists the path with key KEY that resolves to RESOLVED (empty when it
+# is not an absolute path). Two spellings with one key can reach different places
+# through a link, and the launcher grants what they resolve to, so one is not the other.
+lg_same() {  # I KEY RESOLVED
+  [[ $lg_kind[$1] == entry && $lg_dpath[$1] == "$2" ]] || return 1
+  link_nodes=()
+  if normalize "$lg_trim[$1]"; then [[ $REPLY == "$3" ]]; else [[ -z $3 ]]; fi
 }
 
 # The line that lists a path, quoted when an unquoted line would be read differently.
@@ -538,14 +547,19 @@ lg_add() {  # SECTION PATH
     (refused-sensitive) lg_fail refused-sensitive "ALLOW is too broad: $p holds $lg_why" ;;
     (missing) [[ $sec == deny ]] || lg_fail missing "ALLOW needs a folder or file that exists: $p" ;;
   esac
-  local exists=$lg_exists issue=$lg_issue
+  local exists=$lg_exists issue=$lg_issue resolved=$lg_resolved
   lg_lock
   lg_read
   lg_classify
   for (( i = 1; i <= $#lg_lines; i++ )); do
-    [[ $lg_kind[i] == entry && $lg_dpath[i] == "$key" ]] || continue
+    lg_same $i "$key" "$resolved" || continue
     if [[ $lg_sec[i] == $sec ]]; then
-      (( same )) || text=$lg_text[i]
+      if (( ! same )); then
+        # The stored line's own status, as list shows it.
+        text=$lg_text[i]
+        lg_check $sec "$lg_trim[i]"
+        exists=$lg_exists issue=$lg_issue
+      fi
       same=1
     else
       other+=($i)
@@ -575,12 +589,14 @@ lg_remove() {  # PATH
   local i changed=false
   local -a hit
   lg_arg "$1" remove
-  local p=$REPLY key=$lg_key
+  local p=$REPLY key=$lg_key resolved=
+  link_nodes=()
+  ! normalize "$p" literal || resolved=$REPLY
   lg_lock
   lg_read
   lg_classify
   for (( i = 1; i <= $#lg_lines; i++ )); do
-    [[ $lg_kind[i] == entry && $lg_dpath[i] == "$key" ]] && hit+=($i)
+    ! lg_same $i "$key" "$resolved" || hit+=($i)
   done
   if (( $#hit )); then
     lg_drop $hit
