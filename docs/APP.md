@@ -124,8 +124,10 @@ Reopen OpenCode" does that.
 
 Settings has "Install updates automatically" (default on), "Notify me when
 something is blocked" (default on) and a Health check that runs
-`agent-guard doctor --json`. The first setting is also passed to the engine with
-`agent-guard update-check on|off`, which gates OpenCode Desktop updates.
+`agent-guard doctor --json`. The first setting is the engine's
+`agent-guard update-check on|off`, which also gates OpenCode Desktop updates:
+changing it runs that command, and each launch reads the engine's value back, so
+a change made in Terminal shows in the app and is not overridden.
 
 While OpenCode runs, the app watches `~/.cc-safety-net/logs/agent-guard-events.json`
 and posts "Agent Guard blocked something" with an "Open Access" action for new

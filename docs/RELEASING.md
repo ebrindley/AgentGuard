@@ -37,6 +37,9 @@ For tag `v<V>` it attaches three assets:
    if it no longer points at the verified commit, stops if the release already
    has any of the three assets, uploads them, and fails if any is missing
    afterwards. It never overwrites an asset.
+5. `promote` turns a stable release (`v` and numbers only) that is a prerelease
+   into the latest release. It leaves any other release as it is, and fails
+   instead of making a version older than the current latest release the latest.
 
 The workflow runs when a release is published, or by dispatch with a tag.
 
@@ -149,7 +152,20 @@ a password manager. Apple does not show the .p8 again.
 
 ## Running and retrying
 
-Publishing a release starts the workflow. Approve the `sign` job in the run's
+Create the release as a prerelease, with the three assets from
+`scripts/release.sh`:
+
+```sh
+gh release create v<V> dist/agent-guard-<V>.tar.gz dist/agent-guard-<V>.tar.gz.sha256 dist/install.sh \
+  --prerelease --target <commit> --title <V> --notes-file <notes>
+```
+
+GitHub's `releases/latest`, which the app, `agent-guard update` and the Terminal
+install command all follow, skips prereleases. Users are therefore offered the
+release only once `promote` has run, after the app is attached. A release
+created as a full release becomes the latest at once, before its app exists.
+
+Publishing the release starts the workflow. Approve the `sign` job in the run's
 page when GitHub asks. Notarization usually takes minutes but can take longer; the
 job waits up to an hour for each submission.
 
@@ -164,7 +180,8 @@ or use Actions > Release app > Run workflow in the web page, choose the tag in
 the ref picker and enter it again in the `tag` field. GitHub documents manual runs
 at [Manually running a workflow](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow).
 
-To retry a run that failed, use Re-run failed jobs on that run. The workflow never
+To retry a run that failed, use Re-run failed jobs on that run. A rerun after a
+failed `promote` runs only `promote`. The workflow never
 overwrites a release asset, so a rerun of `publish` after a partial upload stops
 at the assets already there. To republish on purpose, delete the three app assets
 from the release first, in the release page or with
