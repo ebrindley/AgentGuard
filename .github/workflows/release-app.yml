@@ -370,3 +370,40 @@ jobs:
               exit 1
             fi
           done
+
+  # A stable release is created as a prerelease, which GitHub's releases/latest
+  # skips, so neither the app's updater nor the engine's offers it before the app
+  # is attached. A separate job so that a rerun after a failed promotion does not
+  # hit publish's no-overwrite check.
+  promote:
+    needs: [verify, publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Make the release the latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ needs.verify.outputs.tag }}
+        run: |
+          if [[ ! $TAG =~ ^v[0-9]+(\.[0-9]+)*$ ]]; then
+            echo "$TAG is not a stable version; the release is left as it is."
+            exit 0
+          fi
+          pre=$(gh release view "$TAG" --repo "$REPO" --json isPrerelease --jq .isPrerelease)
+          if [[ $pre != true ]]; then
+            echo "Release $TAG is not a prerelease; it is left as it is."
+            exit 0
+          fi
+          # Never move latest back to an older version, as a retry for an old tag would.
+          latest=$(gh api "repos/$REPO/releases/latest" --jq .tag_name 2>/dev/null || true)
+          if [[ -n $latest ]]; then
+            newest=$(printf '%s\n%s\n' "${latest#v}" "${TAG#v}" | sort -V | tail -n 1)
+            if [[ $newest != "${TAG#v}" ]]; then
+              echo "::error::$TAG is older than the latest release $latest, so it stays a prerelease."
+              exit 1
+            fi
+          fi
+          gh release edit "$TAG" --repo "$REPO" --prerelease=false --latest
