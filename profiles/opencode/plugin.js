@@ -31,9 +31,9 @@ const SANDBOX_NOTE = "Agent Guard: this session runs in Agent Guard's sandbox, w
 const SANDBOX_ALLOW_APP = "The user can allow a folder by opening Agent Guard and choosing Access, or run the command in a terminal outside Agent Guard."
 const SANDBOX_ALLOW_LIST = `The user can allow a folder in ${LIST}, then relaunch, or run the command in a terminal outside Agent Guard.`
 const ALLOW_IN_APP = "To allow it, open Agent Guard and choose Access."
-// The native app is installed when its executable exists; the older AppleScript
-// app's executable is named "applet".
-const nativeAppInstalled = () => existsSync(join(HOME, "Applications/Agent Guard.app/Contents/MacOS/AgentGuard"))
+// The native app is installed when its executable exists in /Applications or
+// ~/Applications; the older AppleScript app's executable is named "applet".
+const nativeAppInstalled = () => ["/Applications", join(HOME, "Applications")].some((dir) => existsSync(join(dir, "Agent Guard.app/Contents/MacOS/AgentGuard")))
 // Decision D18: deleting a whole repository needs the user's approval. An answer
 // that comes back sooner than a person can read the request is a client approving
 // by itself (opencode run --auto), which the plugin cannot otherwise see.

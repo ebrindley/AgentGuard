@@ -140,5 +140,10 @@ main() {
     exit 1
   fi
   print -r -- "Agent Guard removed. Your list is still at $list_dir."
+  # Every account on the Mac shares /Applications, so the app there may still
+  # serve another account's guard; it is left for the user to remove.
+  [[ -d $system_app && ! -L $system_app ]] &&
+    print -r -- "$system_app is left in place because other accounts on this Mac may use it. Move it to the Trash if none does."
+  return 0
 }
 main "$@"

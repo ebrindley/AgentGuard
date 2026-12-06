@@ -7,9 +7,15 @@ public struct AppPaths: Sendable, Equatable {
     public static let openCodeBundleID = "ai.opencode.desktop"
 
     public let home: URL
+    /// The Mac's Applications folder, which tests replace.
+    public let systemApplications: URL
 
-    public init(home: URL = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)) {
+    public init(
+        home: URL = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true),
+        systemApplications: URL = URL(fileURLWithPath: "/Applications", isDirectory: true)
+    ) {
         self.home = home
+        self.systemApplications = systemApplications
     }
 
     public var engine: URL { home.appending(path: "Library/Application Support/AgentGuard", directoryHint: .isDirectory) }
@@ -18,15 +24,24 @@ public struct AppPaths: Sendable, Equatable {
     public var guardList: URL { home.appending(path: "Agent Guard/Guard List.txt") }
     public var eventsLog: URL { home.appending(path: ".cc-safety-net/logs/agent-guard-events.json") }
     public var applications: URL { home.appending(path: "Applications", directoryHint: .isDirectory) }
-    public var installedApp: URL { applications.appending(path: "Agent Guard.app", directoryHint: .isDirectory) }
+    public var userApp: URL { applications.appending(path: "Agent Guard.app", directoryHint: .isDirectory) }
+    public var systemApp: URL { systemApplications.appending(path: "Agent Guard.app", directoryHint: .isDirectory) }
+    /// The two places the app is installed, the Mac's Applications folder first.
+    public var appLocations: [URL] { [systemApp, userApp] }
+
+    /// Where a new copy goes: /Applications when this account can write it (an
+    /// administrator can), else ~/Applications, so the copy can update itself.
+    public func preferredApp(writable: (URL) -> Bool = { FileManager.default.isWritableFile(atPath: $0.path) }) -> URL {
+        writable(systemApplications) ? systemApp : userApp
+    }
 
     /// The engine counts as installed when its CLI exists.
     public var engineInstalled: Bool { FileManager.default.fileExists(atPath: cli.path) }
 
-    /// True when `bundle` is the copy in ~/Applications.
+    /// True when `bundle` is the copy in /Applications or ~/Applications.
     public func isInstalledLocation(_ bundle: URL) -> Bool {
-        bundle.resolvingSymlinksInPath().standardizedFileURL.path
-            == installedApp.resolvingSymlinksInPath().standardizedFileURL.path
+        let path = bundle.resolvingSymlinksInPath().standardizedFileURL.path
+        return appLocations.contains { $0.resolvingSymlinksInPath().standardizedFileURL.path == path }
     }
 }
 

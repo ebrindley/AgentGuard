@@ -70,6 +70,8 @@ final class AppController {
     private func begin() async {
         if BundleInfo.isAppBundle, AppMover.shouldOffer(bundle: Bundle.main.bundleURL, paths: paths) {
             if await offerMove() { return }
+        } else if BundleInfo.isAppBundle, !BundleInfo.teamIdentifier.isEmpty {
+            if keepOneCopy() { return }
         }
         if paths.engineInstalled {
             beginLaunch(projects: takePending())
@@ -83,33 +85,77 @@ final class AppController {
         return pendingProjects
     }
 
-    // MARK: Move to ~/Applications
+    // MARK: Move to Applications, one copy
 
-    /// Returns true when the app copied itself and is relaunching.
+    /// Returns true when the app copied itself and is relaunching, or quits. A
+    /// release build must be installed to run, so it offers Move or Quit; a
+    /// development build may also run where it is.
     private func offerMove() async -> Bool {
+        let release = !BundleInfo.teamIdentifier.isEmpty
+        let destination = paths.preferredApp()
         let alert = NSAlert()
-        alert.messageText = "Move Agent Guard to your Applications folder?"
-        alert.informativeText = "Agent Guard keeps its updates and its place in the Dock in ~/Applications. It copies itself there and opens again."
+        alert.messageText = "Move Agent Guard to Applications?"
+        alert.informativeText = "Agent Guard runs and updates itself from \(PathDisplay.parent(destination.path)). It copies itself there, removes this copy and opens again."
         alert.icon = NSApp.applicationIconImage
         alert.addButton(withTitle: "Move to Applications")
-        alert.addButton(withTitle: "Not Now")
+        alert.addButton(withTitle: release ? "Quit" : "Not Now")
         NSApp.activate()
-        guard alert.runModal() == .alertFirstButtonReturn else { return false }
+        guard alert.runModal() == .alertFirstButtonReturn else {
+            if release { NSApp.terminate(nil); return true }
+            return false
+        }
         do {
-            try await AppMover.install(from: Bundle.main.bundleURL, to: paths.installedApp)
+            try await AppMover.install(from: Bundle.main.bundleURL, to: destination)
         } catch AppMover.Failure.refused(let refusal) {
             // The installed copy is newer or better signed: keep it and offer to open it.
-            if Alerts.ask("Agent Guard is already in Applications", "\(refusal.message) Open that one instead?", yes: "Open Installed Agent Guard") {
-                relaunch(paths.installedApp)
+            if Alerts.ask("Agent Guard is already in Applications", "\(refusal.message) Open that one instead?", yes: "Open Installed Agent Guard", no: release ? "Quit" : "Cancel") {
+                relaunch(destination)
                 return true
             }
+            if release { NSApp.terminate(nil); return true }
             return false
         } catch {
             Alerts.show("Agent Guard could not move itself", error.localizedDescription, style: .warning)
+            if release { NSApp.terminate(nil); return true }
             return false
         }
-        relaunch(paths.installedApp)
+        removeSource()
+        relaunch(destination)
         return true
+    }
+
+    /// After a move, the copy it came from goes to the Trash. A disk image cannot
+    /// be changed, so the user is asked to eject it instead.
+    private func removeSource() {
+        let source = AppCopies.originalURL(of: Bundle.main.bundleURL)
+        if AppCopies.onOtherVolume(source) {
+            Alerts.show("Eject the Agent Guard disk image", "Agent Guard is now in Applications. You can eject the disk image in Finder.")
+            return
+        }
+        guard AppMover.Facts.read(source).bundleID == AppPaths.bundleID else { return }
+        if !AppCopies.trash([source]).isEmpty {
+            Alerts.show("Remove the old copy of Agent Guard", "Agent Guard is now in Applications. Delete the copy at \(PathDisplay.abbreviated(source.path)).")
+        }
+    }
+
+    /// Returns true when a newer installed copy is opening instead. Otherwise any
+    /// other copy in /Applications or ~/Applications goes to the Trash.
+    private func keepOneCopy() -> Bool {
+        let running = Bundle.main.bundleURL
+        let others = AppCopies.others(than: running, paths: paths)
+        guard !others.isEmpty else { return false }
+        switch AppCopies.plan(running: running, facts: AppMover.Facts.read(running), others: others, preferred: paths.preferredApp()) {
+        case .switchTo(let newer):
+            relaunch(newer)
+            return true
+        case .keep(let remove):
+            let kept = AppCopies.trash(remove)
+            if !kept.isEmpty {
+                let list = kept.map { PathDisplay.abbreviated($0.path) }.joined(separator: ", ")
+                Alerts.show("Remove the other copy of Agent Guard", "Agent Guard runs from \(PathDisplay.abbreviated(running.path)). Delete \(list), which Agent Guard could not move to the Trash.", style: .warning)
+            }
+            return false
+        }
     }
 
     func relaunch(_ app: URL) {

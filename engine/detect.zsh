@@ -17,6 +17,7 @@ ag_detect_setup() {
   ag_detect_cli_search=(/opt/homebrew/bin/opencode /usr/local/bin/opencode "$home/.opencode/bin/opencode")
   ag_detect_app_paths=(/Applications/OpenCode.app "$home/Applications/OpenCode.app")
   ag_detect_app_bundle_id=ai.opencode.desktop
+  ag_detect_agent_guard_apps=("/Applications/Agent Guard.app" "$home/Applications/Agent Guard.app")
   ag_detect_credentials=("$home"/{.ssh,.gnupg,.aws,.git-credentials,.netrc,.npmrc,.secrets,.docker/config.json,.kube/config,.config/git/credentials,.config/gcloud,.azure,.pypirc,.password-store})
   ag_detect_guard_engines=("$home/Library/Application Support/AgentGuard" "$home/Library/Application Support/OpenCodeGuard")
 }
@@ -54,6 +55,20 @@ ag_detect_opencode_cli() {
     REPLY=$REPLY/Contents/Resources/opencode-cli
     return 0
   fi
+  return 1
+}
+
+# The native Agent Guard app: the first of its two install folders that holds it,
+# with the AgentGuard executable and AGNativeApp true. A link does not count, and
+# neither does the older AppleScript app. REPLY is the app folder; 1 when there is none.
+ag_detect_native_app() {
+  emulate -L zsh
+  local a
+  ag_detect_setup
+  for a in $ag_detect_agent_guard_apps; do
+    [[ -x $a/Contents/MacOS/AgentGuard && ! -L $a ]] || continue
+    [[ $(/usr/bin/plutil -extract AGNativeApp raw -o - "$a/Contents/Info.plist" 2>/dev/null) == true ]] && { REPLY=$a; return 0 }
+  done
   return 1
 }
 

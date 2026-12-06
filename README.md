@@ -46,10 +46,11 @@ first; see [requirements](docs/OPERATIONS.md#requirements).
 
 Download `Agent-Guard-<version>.dmg` from the
 [latest release](https://github.com/ebrindley/AgentGuard/releases/latest), open
-it, then open Agent Guard. The app copies itself to `~/Applications`, in place of
-the older `Agent Guard.app` that the Terminal installer created, then sets up the
-guard or updates it, and opens OpenCode inside it. Eject the disk image
-afterwards. The app is signed with a Developer ID, notarized by Apple, and updates
+it, then drag Agent Guard to Applications, or just open it: it moves itself to
+`/Applications` (or `~/Applications` on an account that cannot write
+`/Applications`) and removes the older `Agent Guard.app` that the Terminal
+installer created. It then sets up the guard or updates it, and opens OpenCode
+inside it. Eject the disk image afterwards. The app is signed with a Developer ID, notarized by Apple, and updates
 itself from GitHub Releases; see [the app](docs/APP.md).
 
 ### Terminal
@@ -77,8 +78,8 @@ opencode
 ```
 
 For Pi or OMP, run `pi` or `omp` from the project instead. Their launcher
-prints `OS sandbox ON`. For OpenCode's desktop app, open
-`~/Applications/Agent Guard.app`. Its `agent_guard_status` tool reports the
+prints `OS sandbox ON`. For OpenCode's desktop app, open Agent Guard from
+Applications. Its `agent_guard_status` tool reports the
 guard's active release.
 
 Read `doctor`'s warnings and skips: it is an installation check, not a full

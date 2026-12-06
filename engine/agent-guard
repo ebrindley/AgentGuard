@@ -177,7 +177,7 @@ update_check_json() {
 # in detect.zsh), else null. The cloud logins are the store's (agent-guard cloud-login), off when
 # the file is missing or unreadable.
 status() {
-  local stamp="$engine/state/stamp.json" store="$engine/state/cloud-logins.json" native="$home/Applications/Agent Guard.app"
+  local stamp="$engine/state/stamp.json" store="$engine/state/cloud-logins.json"
   local cli= cliv= app= appv= exe= sj='{}' logins='{"aws":"off","gcloud":"off","azure":"off"}' check=on out
   integer json=0 running=0 is_native=0
   (( $# == 0 )) || [[ $# == 1 && $1 == --json ]] || usage
@@ -187,7 +187,7 @@ status() {
   [[ -f $stamp ]] && sj=$(/usr/bin/jq -c 'if type == "object" then . else {} end' "$stamp" 2>/dev/null || print -r -- '{}')
   [[ -f $store ]] && logins=$(/usr/bin/jq -c '{aws: (if .aws == "on" then "on" else "off" end), gcloud: (if .gcloud == "on" then "on" else "off" end), azure: (if .azure == "on" then "on" else "off" end)}' "$store" 2>/dev/null || print -r -- "$logins")
   [[ -r $engine/state/update-check && $(<"$engine/state/update-check") == off ]] && check=off
-  [[ -x $native/Contents/MacOS/AgentGuard && $(/usr/bin/plutil -extract AGNativeApp raw -o - "$native/Contents/Info.plist" 2>/dev/null) == true ]] && is_native=1
+  ag_detect_native_app && is_native=1
   if ag_detect_opencode_app; then
     app=$REPLY
     appv=$(/usr/bin/plutil -extract CFBundleShortVersionString raw -o - "$app/Contents/Info.plist" 2>/dev/null)
