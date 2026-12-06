@@ -155,9 +155,13 @@ try {
 
   await check('status reports an OpenCode app that is running', async () => {
     const app = join(home, 'Applications/OpenCode.app');
-    // pgrep matches the process name, so the stand-in executable is a copy of sleep with that name.
-    const exe = join(app, 'Contents/MacOS/OpenCode-Fixture-Running');
+    // pgrep matches the process name, so the stand-in is a copy of sleep with that name. macOS kills a
+    // copied system binary for an invalid signature unless it is re-signed, and a killed process inside an
+    // app bundle raises a crash dialog, so the copy is signed ad hoc and runs from outside the bundle.
+    const exe = join(home, 'fixture-bin/OpenCode-Fixture-Running');
+    mkdirSync(dirname(exe), { recursive: true });
     copyFileSync('/bin/sleep', exe); chmodSync(exe, 0o755);
+    assert.equal(spawnSync('/usr/bin/codesign', ['-s', '-', '-f', exe]).status, 0);
     plist(join(app, 'Contents/Info.plist'), { CFBundleShortVersionString: '1.18.2', CFBundleExecutable: 'OpenCode-Fixture-Running' });
     const child = spawn(exe, ['30']);
     try {
