@@ -738,8 +738,19 @@ out=$(PATH="$ocbin:/usr/bin:/bin" "$engine/bin/agent-guard" doctor 2>&1)
 if rg=$(command -v rg); then
   /bin/cp "$rg" "$oc/bin/rg"
   print -r -- 'guard-rg-needle' > "$home/Projects/app/rg-probe.txt"
-  out=$(cd "$home/Projects/app" && PATH="$ocbin:/usr/bin:/bin" "$engine/bin/opencode" debug rg search guard-rg-needle 2>&1)
-  [[ $out == *rg-probe.txt* ]] && pass "OpenCode runs ripgrep from the writable bin" || { fail "OpenCode runs ripgrep from the writable bin"; print -r -- "$out" }
+  # OpenCode has stalled here for 27 minutes on a CI runner. Output goes to a file:
+  # a child left running would hold a $(...) pipe open past the limit.
+  rc=0
+  ( source "$source_root/engine/lookup.zsh"
+    cd "$home/Projects/app" && PATH="$ocbin:/usr/bin:/bin" ag_bounded 120 "$engine/bin/opencode" debug rg search guard-rg-needle ) > "$run/rg-out" 2>&1 || rc=$?
+  out=$(<"$run/rg-out")
+  if (( rc == 124 )); then
+    fail "OpenCode runs ripgrep from the writable bin (no result within 2 minutes)"
+  elif [[ $out == *rg-probe.txt* ]]; then
+    pass "OpenCode runs ripgrep from the writable bin"
+  else
+    fail "OpenCode runs ripgrep from the writable bin"; print -r -- "$out"
+  fi
 else
   print -r -- "skip ripgrep from bin (no rg on this Mac to copy)"
 fi
