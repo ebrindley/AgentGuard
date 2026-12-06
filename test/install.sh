@@ -182,6 +182,7 @@ decided=$( (
   /bin/mkdir -p "$t/profiles/opencode" && /bin/cp -R "$source_root/profiles/opencode/assets" "$t/profiles/opencode/" || exit 1
   /usr/bin/ditto "$app" "$run/decide/App.app" || exit 1
   ag_tree=$t engine="$run/decide/engine" bundle_id=test.bundle app="$run/decide/App.app" stamp="$run/decide/stamp.json"
+  system_app="$run/decide/System App.app"
   keep() { ag_app_decide || exit 1; print -r -- "{\"app_inputs\":\"$ag_app_inputs\"}" > "$stamp" }
   keep; ag_app_decide; print -n "$ag_app_rebuild "
   ag_app_usage_text() { REPLY='another sentence' }
