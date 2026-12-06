@@ -42,7 +42,20 @@ installed on every Mac; the installer adds Pi's guard when it detects Pi
 or OMP. An OMP executable stored directly at `~/.local/bin/omp` must be moved
 first; see [requirements](docs/OPERATIONS.md#requirements).
 
-Run installation from Terminal outside any agent session or sandbox. Quit
+### OpenCode Desktop: the Agent Guard app
+
+Download `Agent-Guard-<version>.dmg` from the
+[latest release](https://github.com/ebrindley/AgentGuard/releases/latest), open
+it, then open Agent Guard. The app copies itself to `~/Applications`, in place of
+the older `Agent Guard.app` that the Terminal installer created, then sets up the
+guard or updates it, and opens OpenCode inside it. Eject the disk image
+afterwards. The app is signed with a Developer ID, notarized by Apple, and updates
+itself from GitHub Releases; see [the app](docs/APP.md).
+
+### Terminal
+
+The app runs the same installer, so it also guards the CLIs. Use the Terminal
+installer on a Mac without OpenCode Desktop, or to install without the app. Run installation from Terminal outside any agent session or sandbox. Quit
 running agents before migrating an older guard. Choose an existing projects
 folder when prompted; OpenCode will be able to change its contents.
 
