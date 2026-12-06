@@ -66,16 +66,30 @@ lines go first; the latest error and the `opening` stage are always kept).
 - OpenCode not installed: the splash links to https://opencode.ai/download.
 - Folders dropped on the Dock icon open OpenCode with those folders as
   `--project PATH` arguments, as the applet did.
-- Run from anywhere but `~/Applications/Agent Guard.app` (a disk image, App
-  Translocation, Downloads), the app offers to copy itself there and reopen. It
-  copies, so a read-only source works; it removes the quarantine flag from the copy
-  and requires the copy to pass `codesign --verify --strict` before it replaces
-  anything. If a copy is already in `~/Applications`, the app compares versions and
-  signing first: it never replaces a newer version, and never replaces a Developer
-  ID-signed app with an ad hoc one. It offers to open the installed one instead. The
-  swap keeps the old bundle under a backup name and puts it back, and checks that
-  it is back, if anything fails. A symbolic link at the destination, dangling or
-  not, counts as present: it is never replaced or deleted.
+- The app is installed in `/Applications/Agent Guard.app` when the account can
+  write `/Applications` (an administrator can), else in
+  `~/Applications/Agent Guard.app`, so that it can always replace itself when it
+  updates. Run from anywhere else (a disk image, App Translocation, Downloads),
+  it offers to copy itself there and reopen. A release build offers Move or Quit,
+  because a copy outside those folders cannot update itself; a development build
+  may also run where it is. It copies, so a read-only source works; it removes the
+  quarantine flag from the copy and requires the copy to pass
+  `codesign --verify --strict` before it replaces anything. If a copy is already
+  there, the app compares versions and signing first: it never replaces a newer
+  version, and never replaces a Developer ID-signed app with an ad hoc one. It
+  offers to open the installed one instead. The swap keeps the old bundle under a
+  backup name and puts it back, and checks that it is back, if anything fails. A
+  symbolic link at the destination, dangling or not, counts as present: it is never
+  replaced or deleted. After the copy, the copy it came from goes to the Trash
+  (for a translocated app, the original it was opened from); on a disk image the
+  app asks you to eject the image instead.
+- One copy stays. Each time a release build opens from one of the two folders it
+  looks in the other. A newer copy signed by the same team opens instead (a tie
+  goes to the folder a new copy would go to), and that copy then moves the other to
+  the Trash: an older copy, the AppleScript applet, a development build, anything
+  with the app's bundle ID. A link is left alone. What cannot be moved to the Trash,
+  such as a copy in `/Applications` on an account that cannot write it, is named in
+  an alert so you can remove it.
 
 Access lists `agent-guard list --json`: one row per entry with a Can change /
 Read only / Blocked menu, a remove button, and warnings for entries the engine

@@ -160,14 +160,14 @@ extension AppController {
             } catch { return .failed(error.localizedDescription) }
         }
         guard paths.isInstalledLocation(Bundle.main.bundleURL) else {
-            return .failed("Agent Guard must be in ~/Applications to update itself.")
+            return .failed("Agent Guard must be in Applications to update itself.")
         }
         do {
             try await SelfUpdate.install(
                 version: tag, teamID: BundleInfo.teamIdentifier,
                 replacing: Bundle.main.bundleURL, currentVersion: BundleInfo.version)
         } catch { return .failed(error.localizedDescription) }
-        relaunch(paths.installedApp)
+        relaunch(Bundle.main.bundleURL)
         return .relaunching
     }
 

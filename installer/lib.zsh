@@ -44,6 +44,8 @@ ag_init() {
   list_dir="$home/Agent Guard"
   list="$list_dir/Guard List.txt"
   app="$home/Applications/Agent Guard.app"
+  # The native app may also be in the Mac's Applications folder; the AppleScript app never is.
+  system_app="/Applications/Agent Guard.app"
   cc="$home/.cc-safety-net/rules"
   marker_start='# >>> agent-guard >>>'
   marker_end='# <<< agent-guard <<<'
@@ -879,13 +881,19 @@ ag_app_usage_keys() {
 ag_app_usage_text() { REPLY='OpenCode asked for this while running inside Agent Guard. Agent Guard does not use it itself.' }
 
 # True when the native app is the app: the --native-app option was given, or
-# ~/Applications/Agent Guard.app is a native build (it has the AgentGuard
-# executable and AGNativeApp true). The AppleScript applet below is then never
-# built, replaced, removed or checked.
+# /Applications/Agent Guard.app or ~/Applications/Agent Guard.app is a native
+# build (it has the AgentGuard executable and AGNativeApp true), as
+# ag_detect_native_app in engine/detect.zsh decides. The AppleScript applet below
+# is then never built, replaced, removed or checked; the native app moves an
+# applet left in ~/Applications to the Trash when it opens.
 ag_app_native() {
   (( ${ag_native_app:-0} )) && return 0
-  [[ -x $app/Contents/MacOS/AgentGuard && ! -L $app ]] &&
-    [[ $(/usr/bin/plutil -extract AGNativeApp raw "$app/Contents/Info.plist" 2>/dev/null) == true ]]
+  local a
+  for a in "$system_app" "$app"; do
+    [[ -x $a/Contents/MacOS/AgentGuard && ! -L $a ]] || continue
+    [[ $(/usr/bin/plutil -extract AGNativeApp raw "$a/Contents/Info.plist" 2>/dev/null) == true ]] && return 0
+  done
+  return 1
 }
 
 ag_app_valid() {

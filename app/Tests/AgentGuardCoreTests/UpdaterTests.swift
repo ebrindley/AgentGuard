@@ -361,14 +361,58 @@ import Testing
         let paths = AppPaths(home: URL(fileURLWithPath: "/Users/me"))
         #expect(AppMover.shouldOffer(bundle: URL(fileURLWithPath: "/Volumes/Agent Guard/Agent Guard.app"), paths: paths))
         #expect(AppMover.shouldOffer(bundle: URL(fileURLWithPath: "/private/var/folders/x/AppTranslocation/y/d/Agent Guard.app"), paths: paths))
-        #expect(!AppMover.shouldOffer(bundle: paths.installedApp, paths: paths))
+        #expect(!AppMover.shouldOffer(bundle: paths.userApp, paths: paths))
+        #expect(!AppMover.shouldOffer(bundle: paths.systemApp, paths: paths))
         #expect(!AppMover.shouldOffer(bundle: URL(fileURLWithPath: "/tmp/.build/release/AgentGuard"), paths: paths))
     }
 
     @Test func installedLocation() {
         let paths = AppPaths(home: URL(fileURLWithPath: "/Users/me"))
         #expect(paths.isInstalledLocation(URL(fileURLWithPath: "/Users/me/Applications/Agent Guard.app")))
-        #expect(!paths.isInstalledLocation(URL(fileURLWithPath: "/Applications/Agent Guard.app")))
+        #expect(paths.isInstalledLocation(URL(fileURLWithPath: "/Applications/Agent Guard.app")))
+        #expect(!paths.isInstalledLocation(URL(fileURLWithPath: "/Users/me/Downloads/Agent Guard.app")))
         #expect(!paths.isInstalledLocation(URL(fileURLWithPath: "/private/var/folders/x/AppTranslocation/Agent Guard.app")))
+    }
+
+    @Test func aNewCopyGoesToApplicationsWhenTheAccountCanWriteIt() {
+        let paths = AppPaths(home: URL(fileURLWithPath: "/Users/me"))
+        #expect(paths.preferredApp(writable: { _ in true }) == paths.systemApp)
+        #expect(paths.preferredApp(writable: { _ in false }) == paths.userApp)
+    }
+
+    @Test func oneCopyStays() {
+        let paths = AppPaths(home: URL(fileURLWithPath: "/Users/me"))
+        let system = paths.systemApp, user = paths.userApp
+        func release(_ v: String, team: String = "ABCDE12345") -> AppMover.Facts { .init(version: v, adHoc: false, teamID: team) }
+        let applet = AppMover.Facts(version: nil, adHoc: true, teamID: nil, native: false)
+        let dev = AppMover.Facts(version: "0.0.0", adHoc: true, teamID: nil)
+        let other = AppMover.Facts(version: "9.0", adHoc: false, teamID: "ZZZZZ99999", bundleID: "com.example.other")
+        // The older AppleScript app and a development build go; a newer copy runs instead.
+        #expect(AppCopies.plan(running: system, facts: release("2.0"), others: [(user, applet)], preferred: system) == .keep(remove: [user]))
+        #expect(AppCopies.plan(running: system, facts: release("2.0"), others: [(user, dev)], preferred: system) == .keep(remove: [user]))
+        #expect(AppCopies.plan(running: system, facts: release("2.0"), others: [(user, release("1.0"))], preferred: system) == .keep(remove: [user]))
+        #expect(AppCopies.plan(running: system, facts: release("1.0"), others: [(user, release("2.0"))], preferred: system) == .switchTo(user))
+        // A tie goes to the preferred folder, whichever copy is running.
+        #expect(AppCopies.plan(running: user, facts: release("2.0"), others: [(system, release("2.0"))], preferred: system) == .switchTo(system))
+        #expect(AppCopies.plan(running: system, facts: release("2.0"), others: [(user, release("2.0"))], preferred: system) == .keep(remove: [user]))
+        #expect(AppCopies.plan(running: system, facts: release("2.0"), others: [(user, release("2.0"))], preferred: user) == .switchTo(user))
+        // Another team's newer build never runs instead, and an unrelated app is not removed.
+        #expect(AppCopies.plan(running: system, facts: release("2.0"), others: [(user, release("3.0", team: "ZZZZZ99999"))], preferred: system) == .keep(remove: [user]))
+        #expect(AppCopies.plan(running: system, facts: release("2.0"), others: [(user, other)], preferred: system) == .keep(remove: []))
+    }
+
+    @Test func theOtherCopiesAreFoundWithoutFollowingLinks() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "ag-copies-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let paths = AppPaths(home: root.appending(path: "home"), systemApplications: root.appending(path: "Applications"))
+        try FileManager.default.createDirectory(at: paths.systemApp, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: paths.applications, withIntermediateDirectories: true)
+        #expect(AppCopies.others(than: paths.systemApp, paths: paths).isEmpty)
+        try FileManager.default.createSymbolicLink(at: paths.userApp, withDestinationURL: paths.systemApp)
+        #expect(AppCopies.others(than: paths.systemApp, paths: paths).isEmpty)
+        try FileManager.default.removeItem(at: paths.userApp)
+        try FileManager.default.createDirectory(at: paths.userApp, withIntermediateDirectories: true)
+        #expect(AppCopies.others(than: paths.systemApp, paths: paths).map(\.url) == [paths.userApp])
+        #expect(AppCopies.others(than: paths.userApp, paths: paths).map(\.url) == [paths.systemApp])
     }
 }

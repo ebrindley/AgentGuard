@@ -279,6 +279,7 @@ jobs:
           rm -rf "$dmg_src"
           mkdir -p "$dmg_src"
           ditto "$app" "$dmg_src/Agent Guard.app"
+          ln -s /Applications "$dmg_src/Applications"
           hdiutil create -volname "Agent Guard" -srcfolder "$dmg_src" -fs HFS+ -format UDZO -ov "$out/Agent-Guard-$VERSION.dmg"
           codesign --force --sign "$IDENTITY" --keychain "$KEYCHAIN" --timestamp "$out/Agent-Guard-$VERSION.dmg"
           codesign --verify --strict --verbose=2 "$out/Agent-Guard-$VERSION.dmg"

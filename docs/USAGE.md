@@ -35,8 +35,8 @@ executable without a shell should be given the absolute path of the shim,
 `~/Library/Application Support/AgentGuard/bin/opencode`, with `~` expanded to
 your home folder.
 
-For the desktop app, open `~/Applications/Agent Guard.app` instead of
-`OpenCode.app`. Whether the app is the native
+For the desktop app, open Agent Guard (in `/Applications` or `~/Applications`)
+instead of `OpenCode.app`. Whether the app is the native
 app or the older AppleScript applet, `opencode-gui` is what it runs. The native
 app sets `AGENT_GUARD_APP=1` (and `AGENT_GUARD_APP_AUTO_UPDATE=1` with automatic
 updates on). Then the launcher shows no dialog, prints `agent-guard-stage: <id>`
@@ -136,7 +136,7 @@ for qualification limits.
 | Plugin | V1 hooks and tool arguments | V2 hooks translate tool names and file arguments into the same Guard checks |
 | Diagnostics | V1 server endpoints | V2 status RPC and plugin list; desktop bundled CLI checked separately when different |
 
-Open the desktop through `~/Applications/Agent Guard.app`. If V2 already has a
+Open the desktop through Agent Guard. If V2 already has a
 shared service, close its clients and run `opencode service stop` outside the
 guard before opening Agent Guard. The launcher neither adopts nor stops an
 incumbent service. Quit the app, rather than only closing its window, to end its
@@ -552,7 +552,7 @@ essential folders is in [the security policy](../SECURITY.md#opencode-1).
 
 When OpenCode refuses a path because of a DENY or READ ONLY entry, or because the
 path is not under ALLOW, the message names the Guard List. When the native Agent
-Guard app is installed in `~/Applications` (not the older AppleScript app), it
+Guard app is installed in `/Applications` or `~/Applications` (not the older AppleScript app), it
 also ends with "To allow it, open Agent Guard and choose Access." The hint is
 left off for a path under a fixed protection, such as credential paths, `.env`
 files and Agent Guard's own files, which Access cannot unblock. The plugin

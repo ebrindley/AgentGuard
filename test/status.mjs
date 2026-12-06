@@ -46,6 +46,8 @@ let detect = readFileSync(join(root, 'engine/detect.zsh'), 'utf8');
 detect = replaceOnce(detect, '(/opt/homebrew/bin/opencode /usr/local/bin/opencode "$home/.opencode/bin/opencode")', '("$home/.opencode/bin/opencode")');
 detect = replaceOnce(detect, '(/Applications/OpenCode.app "$home/Applications/OpenCode.app")', '("$home/Applications/OpenCode.app")');
 detect = replaceOnce(detect, '/usr/bin/mdfind', '/usr/bin/true');
+// The Mac's /Applications is replaced by a folder in the fixture home.
+detect = replaceOnce(detect, '("/Applications/Agent Guard.app" "$home/Applications/Agent Guard.app")', '("$home/SystemApplications/Agent Guard.app" "$home/Applications/Agent Guard.app")');
 writeFileSync(join(release, 'detect.zsh'), detect);
 const standalone = join(temp, 'standalone');
 mkdirSync(standalone);
@@ -193,6 +195,12 @@ try {
     // The applet has the same bundle but a different executable.
     rmFile(join(native, 'Contents/MacOS/AgentGuard')); executable(join(native, 'Contents/MacOS/applet'), 'exit 0\n');
     assert.equal((await json(['status', '--json'])).nativeApp, false);
+    // The native app in the Mac's Applications folder counts too.
+    const system = join(home, 'SystemApplications/Agent Guard.app');
+    executable(join(system, 'Contents/MacOS/AgentGuard'), 'exit 0\n');
+    plist(join(system, 'Contents/Info.plist'), { AGNativeApp: true });
+    assert.equal((await json(['status', '--json'])).nativeApp, true);
+    spawnSync('/bin/rm', ['-rf', join(home, 'SystemApplications')]);
   });
 
   await check('status without --json prints a short summary; other arguments are usage errors', async () => {

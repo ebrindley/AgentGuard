@@ -8,10 +8,9 @@ and notarized app to a GitHub release. It does not build or publish the
 For tag `v<V>` it attaches three assets:
 
 - `Agent-Guard-<V>.dmg`, a signed, notarized and stapled disk image holding
-  only `Agent Guard.app`. The app belongs in `~/Applications`, which the engine,
-  installer and sandbox profile all expect, so the image has no link to
-  `/Applications`. On first open the app offers to move itself into
-  `~/Applications`.
+  `Agent Guard.app` and a link to `/Applications` to drag it onto. Opened from
+  anywhere else, the app moves itself into `/Applications`, or `~/Applications`
+  when the account cannot write `/Applications` (see [APP.md](APP.md)).
 - `Agent-Guard-<V>.zip`, a `ditto` archive of the signed, notarized and stapled app.
 - `Agent-Guard-<V>.zip.sha256`, its checksum in `shasum -a 256` format.
 
