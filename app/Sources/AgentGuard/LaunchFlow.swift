@@ -105,8 +105,10 @@ extension AppController {
             endWithProblem(.failure("Agent Guard could not read its own state. Try again in a moment.", details: nil))
             return false
         }
-        if let current = status?.updateCheck, current != (Preferences.autoUpdateEnabled ? "on" : "off") {
-            try? await engine.setUpdateCheck(Preferences.autoUpdateEnabled)
+        // The engine's setting is the one in effect, also when it was changed with
+        // `agent-guard update-check`, so the app takes it rather than overriding it.
+        if let current = status?.updateCheck, current == "on" || current == "off" {
+            UserDefaults.standard.set(current == "on", forKey: Preferences.autoUpdate)
         }
 
         guard let latest = await ReleaseLookup.latestTag(), !Task.isCancelled else { return !Task.isCancelled }
@@ -129,7 +131,8 @@ extension AppController {
         case .relaunching: return false
         case .done: launch.setDetail(0, nil); return true
         case .failed(let message):
-            launch.setDetail(0, "\(message) Opening OpenCode anyway.")
+            let sentence = message.hasSuffix(".") ? message : message + "."
+            launch.setDetail(0, "\(sentence) Opening OpenCode anyway.")
             return true
         }
     }
