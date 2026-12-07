@@ -27,7 +27,8 @@ defaults:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # Includes waiting for a Full validation run still in progress.
+    timeout-minutes: 100
     permissions:
       contents: read
       actions: read
@@ -75,13 +76,6 @@ jobs:
             echo "::error::$TAG ($sha) is not in the history of main."
             exit 1
           fi
-          # Full validation must have succeeded on this exact commit, on main.
-          count=$(gh api "repos/$REPO/actions/workflows/full.yml/runs?head_sha=$sha&branch=main&status=success&per_page=100" \
-            --jq "[.workflow_runs[] | select(.head_sha == \"$sha\" and .head_branch == \"main\" and (.event == \"push\" or .event == \"workflow_dispatch\"))] | length")
-          if [[ $count -lt 1 ]]; then
-            echo "::error::No successful Full validation run on main for $TAG ($sha). Run it on that commit first."
-            exit 1
-          fi
           # Fail before the long jobs when the release is missing or already has an app asset.
           names=$(gh release view "$TAG" --repo "$REPO" --json assets --jq '.assets[].name')
           for name in "Agent-Guard-${TAG#v}.dmg" "Agent-Guard-${TAG#v}.zip" "Agent-Guard-${TAG#v}.zip.sha256"; do
@@ -90,6 +84,36 @@ jobs:
               exit 1
             fi
           done
+          # Full validation must have succeeded on this exact commit, on main. A run still
+          # in progress is waited for, so a release can be created as soon as its commit
+          # lands. The run list can report a finished run as in progress for many
+          # minutes, so each run's state is read from the run itself.
+          deadline=$((SECONDS + 95 * 60))
+          while :; do
+            ids=$(gh api --paginate "repos/$REPO/actions/workflows/full.yml/runs?head_sha=$sha&branch=main&per_page=100" --jq '.workflow_runs[].id')
+            passed= pending=
+            for id in $ids; do
+              state=$(gh api "repos/$REPO/actions/runs/$id" \
+                --jq "select(.head_sha == \"$sha\" and .head_branch == \"main\" and (.event == \"push\" or .event == \"workflow_dispatch\")) | \"\(.status) \(.conclusion)\"")
+              case $state in
+                "completed success") passed=$id; break ;;
+                completed*|"") ;;
+                *) pending=$id ;;
+              esac
+            done
+            [[ -z $passed ]] || break
+            if [[ -z $pending ]]; then
+              echo "::error::No successful Full validation run on main for $TAG ($sha). Run it on that commit first."
+              exit 1
+            fi
+            if (( SECONDS >= deadline )); then
+              echo "::error::Full validation run $pending on $TAG ($sha) did not finish in time. Rerun this job once it passes."
+              exit 1
+            fi
+            echo "Waiting for Full validation run $pending on $sha."
+            sleep 60
+          done
+          echo "Full validation run $passed passed on $sha."
           {
             echo "tag=$TAG"
             echo "version=${TAG#v}"

@@ -20,7 +20,11 @@ For tag `v<V>` it attaches three assets:
    the commit is in the history of `main`; the `Full validation` workflow has a
    successful run on exactly that commit with `main` as its branch (a push or a
    dispatch); for a release event, the commit is the one the event names; and the
-   release exists and has none of the three app assets yet. Full validation skips
+   release exists and has none of the three app assets yet. When a Full
+   validation run on that commit is still in progress, `verify` waits for it, for
+   up to 95 minutes, so the release can be created as soon as the commit lands.
+   It reads each run's state from the run itself, because GitHub's run list can
+   show a finished run as in progress for many minutes. Full validation skips
    pushes that change only Markdown or `backlog/`; for a release commit like that,
    run `Full validation` by dispatch on `main` while `main` is at that commit.
 2. `build` checks out that commit and runs `scripts/build-app.zsh` with the
@@ -165,8 +169,9 @@ install command all follow, skips prereleases. Users are therefore offered the
 release only once `promote` has run, after the app is attached. A release
 created as a full release becomes the latest at once, before its app exists.
 
-Publishing the release starts the workflow. Approve the `sign` job in the run's
-page when GitHub asks. Notarization usually takes minutes but can take longer; the
+Publishing the release starts the workflow. It can be published while Full
+validation is still running on the commit; `verify` waits for the result. Approve
+the `sign` job in the run's page when GitHub asks. Notarization usually takes minutes but can take longer; the
 job waits up to an hour for each submission.
 
 To run it for an existing tag, dispatch it from that tag, so the run's ref is a
