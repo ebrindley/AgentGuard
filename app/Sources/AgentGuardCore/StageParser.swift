@@ -43,14 +43,15 @@ public enum StageParser {
     /// The installer's stages in the order it prints them.
     public static let installerStages = ["prepare", "assemble", "selftest", "switch", "verify", "finish"]
 
-    /// A plain label for a stage id the installer or launcher printed.
-    public static func label(forStage id: String) -> String {
+    /// A plain label for a stage id the installer or launcher printed. `update`
+    /// is true when the installer replaces an installed engine.
+    public static func label(forStage id: String, update: Bool = false) -> String {
         switch id {
         case "prepare": return "Getting ready"
-        case "assemble": return "Putting Agent Guard together"
-        case "selftest": return "Checking that it works"
-        case "switch": return "Turning it on"
-        case "verify": return "Verifying the installation"
+        case "assemble": return update ? "Installing the Agent Guard update" : "Installing Agent Guard"
+        case "selftest": return "Confirming configuration"
+        case "switch": return "Activating protections"
+        case "verify": return "Verifying activation"
         case "finish": return "Finishing up"
         case "opencode-found": return "Found OpenCode"
         case "opencode-update-check": return "Checked for OpenCode updates"
@@ -60,6 +61,17 @@ public enum StageParser {
             let words = id.replacingOccurrences(of: "-", with: " ").replacingOccurrences(of: "_", with: " ")
             return words.prefix(1).uppercased() + words.dropFirst()
         }
+    }
+}
+
+extension StageParser {
+    /// An installer stage's label with its place among the stages, such as
+    /// "Confirming configuration (3 of 6)"; a stage id the app does not know
+    /// gets its label alone.
+    public static func progressText(forStage id: String, update: Bool) -> String {
+        let text = label(forStage: id, update: update)
+        guard let index = installerStages.firstIndex(of: id) else { return text }
+        return "\(text) (\(index + 1) of \(installerStages.count))"
     }
 }
 

@@ -182,7 +182,9 @@ extension AppController {
             for await event in try child.start(EngineClient.zsh, bundled.installArguments(), environment: BundledEngine.environment) {
                 switch event {
                 case .stdout(let line), .stderr(let line):
-                    log.record(line)
+                    if case .stage(let id) = log.record(line) {
+                        launch.setDetail(0, StageParser.progressText(forStage: id, update: true))
+                    }
                 case .exited(let s): status = s
                 }
             }
@@ -191,6 +193,8 @@ extension AppController {
             return false
         }
         guard status == 0 else {
+            // A failed install has rolled back; the last stage it reached no longer describes it.
+            launch.setDetail(0, nil)
             let message = log.lastLine ?? "The Agent Guard update stopped with status \(status)."
             endWithProblem(.failure(message, details: log.text))
             return false
