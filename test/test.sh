@@ -727,6 +727,9 @@ out=$("$engine/bin/agent-guard" doctor 2>&1) && rc=0 || rc=$?
 
 # ripgrep: with none on PATH, OpenCode runs the one in bin; with none in either,
 # doctor names it. The fake rg from the deny checks is replaced first.
+# The OpenCode runs below skip project config: on hosted runners, OpenCode's first
+# run in a project with a .opencode folder (left by the write checks above) can take
+# about 30 minutes.
 ocbin="$run/ocbin"
 /bin/mkdir -p "$ocbin"
 /bin/ln -s "${$(command -v opencode):A}" "$ocbin/opencode"
@@ -738,22 +741,8 @@ out=$(PATH="$ocbin:/usr/bin:/bin" "$engine/bin/agent-guard" doctor 2>&1)
 if rg=$(command -v rg); then
   /bin/cp "$rg" "$oc/bin/rg"
   print -r -- 'guard-rg-needle' > "$home/Projects/app/rg-probe.txt"
-  # On hosted runners OpenCode 1.18.33 can stall here for 30 minutes, and an
-  # OpenCode left running holds up the next OpenCode command, so a stall is killed
-  # and skipped. Output goes to a file: a child left running would hold a $(...)
-  # pipe open past the limit.
-  rc=0
-  ( source "$source_root/engine/lookup.zsh"
-    cd "$home/Projects/app" && PATH="$ocbin:/usr/bin:/bin" ag_bounded 120 "$engine/bin/opencode" debug rg search guard-rg-needle ) > "$run/rg-out" 2>&1 || rc=$?
-  out=$(<"$run/rg-out")
-  if (( rc == 124 )); then
-    /usr/bin/pkill -KILL -f guard-rg-needle
-    print -r -- "skip OpenCode runs ripgrep from the writable bin: no result within 2 minutes"
-  elif [[ $out == *rg-probe.txt* ]]; then
-    pass "OpenCode runs ripgrep from the writable bin"
-  else
-    fail "OpenCode runs ripgrep from the writable bin"; print -r -- "$out"
-  fi
+  out=$(cd "$home/Projects/app" && OPENCODE_DISABLE_PROJECT_CONFIG=1 PATH="$ocbin:/usr/bin:/bin" "$engine/bin/opencode" debug rg search guard-rg-needle 2>&1)
+  [[ $out == *rg-probe.txt* ]] && pass "OpenCode runs ripgrep from the writable bin" || { fail "OpenCode runs ripgrep from the writable bin"; print -r -- "$out" }
 else
   print -r -- "skip ripgrep from bin (no rg on this Mac to copy)"
 fi
@@ -774,7 +763,7 @@ catalog disk-model > "$models_file"
 /usr/bin/touch -t 202601010000 "$models_file"
 catalog_state() { /usr/bin/stat -f '%m %z' "$models_file" && /usr/bin/shasum -a 256 < "$models_file" }
 before=$(catalog_state)
-models() { (cd "$home/Projects/app" && OPENCODE_MODELS_URL=$models_url GUARD_PROBE_API_KEY=x "$engine/bin/opencode" models "$@" --print-logs --log-level ERROR 2>&1) }
+models() { (cd "$home/Projects/app" && OPENCODE_DISABLE_PROJECT_CONFIG=1 OPENCODE_MODELS_URL=$models_url GUARD_PROBE_API_KEY=x "$engine/bin/opencode" models "$@" --print-logs --log-level ERROR 2>&1) }
 out=$(models --refresh guardprobe)
 [[ $out == *"Models cache refreshed"* ]] && pass "models --refresh runs inside the guard" || { fail "models --refresh runs inside the guard"; print -r -- "$out" }
 [[ $(catalog_state) != "$before" ]] && pass "the model catalog is updated" || fail "the model catalog was not updated"
