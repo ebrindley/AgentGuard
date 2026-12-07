@@ -386,7 +386,7 @@ opencode_service_state() {
 # Desktop and CLI commands without --standalone use a foreground service owned
 # by this launcher. An incumbent is never silently adopted or stopped.
 opencode_managed() {
-  local cli=$1 rc=0 i
+  local cli=$1 rc=0 server_rc=0 i
   shift
   opencode_service_state "$cli"
   case $REPLY in
@@ -426,9 +426,13 @@ opencode_managed() {
   [[ $mode != gui ]] || unlock_app_projects
   exec {input_fd}<&-
   opencode_client_exited
-  wait $opencode_server_pid || true
+  wait $opencode_server_pid || server_rc=$?
   trap - CHLD
-  if (( ! opencode_client_done )); then
+  # A server that stops while its client runs was either asked to stop or crashed.
+  # Quitting OpenCode Desktop (unless it keeps its service running) and opencode
+  # service stop both send it SIGTERM, after which OpenCode exits 130 or 143. The
+  # client is ended on exit either way, before it can start a replacement service.
+  if (( ! opencode_client_done && server_rc != 0 && server_rc != 130 && server_rc != 143 )); then
     # In the Desktop app note only logs; an alert tells the user why it closed.
     if (( $+functions[alert] )); then
       alert 'OpenCode V2 server stopped; closing its client. Reopen Agent Guard to start a new service.'
@@ -436,7 +440,7 @@ opencode_managed() {
       note 'OpenCode V2 server stopped; closing its client. Reopen Agent Guard to start a new service.'
     fi
     rc=1
-  else
+  elif (( opencode_client_done )); then
     wait $opencode_client_pid || rc=$?
     opencode_client_pid=
   fi
