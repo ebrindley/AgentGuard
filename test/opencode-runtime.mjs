@@ -370,7 +370,7 @@ const serverEnds = status => `
   }
   alert() { print -ru2 -- "alert: $*"; }
   ${launch}`
-for (const status of [0, 130, 143]) {
+for (const status of [0, 130, 137, 143]) {
   result = managed(["0:stopped", "0:http://127.0.0.1:4096"], serverEnds(status))
   assert.equal(result.status, 0, result.stderr)
   assert.doesNotMatch(result.stderr, /server stopped/)
