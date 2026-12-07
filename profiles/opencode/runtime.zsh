@@ -431,8 +431,10 @@ opencode_managed() {
   # A server that stops while its client runs was either asked to stop or crashed.
   # Quitting OpenCode Desktop (unless it keeps its service running) and opencode
   # service stop both send it SIGTERM, after which OpenCode exits 130 or 143. The
-  # client is ended on exit either way, before it can start a replacement service.
-  if (( ! opencode_client_done && server_rc != 0 && server_rc != 130 && server_rc != 143 )); then
+  # Desktop app sends SIGKILL (137) when shutdown takes over 5 seconds, as it can
+  # once a project is open. The client is ended on exit either way, before
+  # it can start a replacement service.
+  if (( ! opencode_client_done && server_rc != 0 && server_rc != 130 && server_rc != 137 && server_rc != 143 )); then
     # In the Desktop app note only logs; an alert tells the user why it closed.
     if (( $+functions[alert] )); then
       alert 'OpenCode V2 server stopped; closing its client. Reopen Agent Guard to start a new service.'
