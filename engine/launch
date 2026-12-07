@@ -121,7 +121,7 @@ fi
 # Profile fields a harness may leave unset.
 typeset -a libs=() app_paths=() writable_gui=() protected_names=() env_unset=() env_set=()
 typeset -aU credential_paths
-cli_binding= cli_kept= app_bundle_id= state_hook= start_hook= no_project_hook= args_hook= check_hook= protect_hook= credential_fragment= protected_fragment= title=$harness
+cli_binding= cli_kept= app_bundle_id= state_hook= start_hook= no_project_hook= args_hook= check_hook= protect_hook= credential_fragment= protected_fragment= title=$harness # gitleaks:allow
 integer git_hooks=0
 source "$profile_dir/harness.zsh"
 for f in $libs; do source "$profile_dir/$f"; done

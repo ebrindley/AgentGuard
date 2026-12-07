@@ -14,6 +14,10 @@ Applies to commits, pull requests, issues, backlog items, release notes, documen
 - No process narration. Name a tool or version only when the result depends on it.
 - No AI attribution, "generated with" lines or co-author trailers. Keep upstream copyright, license and attribution notices.
 
+## Credentials
+
+- Run `gitleaks git --redact .` before pushing. The Tests workflow scans each pull request's new commits.
+
 ## Shared code
 
 - Shared helpers live in `engine/account.zsh` (account lookup), `engine/lookup.zsh` (the bounded run and the new-terminal command lookup, which the installer and the launcher both load), `installer/lib.zsh` and `installer/harness/pi.zsh` (installer helpers, which `engine/agent-guard` also loads for the profile command files), and `test/lib.zsh` and `test/fixture-home.mjs` for tests. A new module reuses them instead of copying a sibling.
