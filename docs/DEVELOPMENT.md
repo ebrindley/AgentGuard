@@ -107,8 +107,11 @@ failed probe at the incumbent check now reports an unrecognized status instead
 of a separate inspection failure.
 Managed launches add one child-exit signal handler to end the client and its
 original service together; the filesystem and command policy is unchanged.
-Full validation runs six macOS jobs, its suites, Pi migration and OpenCode V2
-jobs on macOS 15 and 26; its `full-tests` aggregate requires all of them. Its
+Full validation runs five macOS jobs: its suites and Pi migration jobs on macOS
+15 and 26, and an installers job on macOS 26 that runs `test/install.sh` and
+`test/migrate.sh` apart from the macOS 26 suites, so that both finish sooner.
+GitHub runs at most five macOS jobs at a time. The suites jobs include the
+OpenCode V2 checks. Its `full-tests` aggregate requires all of them. Its
 suites job also runs the offline scopes of `script/test`, including
 `test/updates.mjs`, `test/opencode-runtime.mjs`, `test/authentication.mjs`,
 `test/browser.mjs` and `test/aws-auth.mjs`.
