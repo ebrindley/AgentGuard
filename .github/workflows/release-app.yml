@@ -13,6 +13,11 @@ on:
         description: Release tag to build and publish the app for, such as v2026.12.5
         required: true
         type: string
+      waive_full_validation:
+        description: Sign without a successful Full validation run on the tag's commit (owner's decision)
+        required: false
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -44,6 +49,7 @@ jobs:
           TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
           EVENT: ${{ github.event_name }}
           EVENT_SHA: ${{ github.sha }}
+          WAIVE: ${{ inputs.waive_full_validation || false }}
         run: |
           if [[ ! $TAG =~ ^v[0-9A-Za-z][0-9A-Za-z.+-]*$ ]]; then
             echo "::error::Invalid release tag."
@@ -75,12 +81,17 @@ jobs:
             echo "::error::$TAG ($sha) is not in the history of main."
             exit 1
           fi
-          # Full validation must have succeeded on this exact commit, on main.
-          count=$(gh api "repos/$REPO/actions/workflows/full.yml/runs?head_sha=$sha&branch=main&status=success&per_page=100" \
-            --jq "[.workflow_runs[] | select(.head_sha == \"$sha\" and .head_branch == \"main\" and (.event == \"push\" or .event == \"workflow_dispatch\"))] | length")
-          if [[ $count -lt 1 ]]; then
-            echo "::error::No successful Full validation run on main for $TAG ($sha). Run it on that commit first."
-            exit 1
+          # Full validation must have succeeded on this exact commit, on main, unless a
+          # manual run waives it.
+          if [[ $WAIVE == true ]]; then
+            echo "::warning::Full validation waived for $TAG ($sha)."
+          else
+            count=$(gh api "repos/$REPO/actions/workflows/full.yml/runs?head_sha=$sha&branch=main&status=success&per_page=100" \
+              --jq "[.workflow_runs[] | select(.head_sha == \"$sha\" and .head_branch == \"main\" and (.event == \"push\" or .event == \"workflow_dispatch\"))] | length")
+            if [[ $count -lt 1 ]]; then
+              echo "::error::No successful Full validation run on main for $TAG ($sha). Run it on that commit first."
+              exit 1
+            fi
           fi
           # Fail before the long jobs when the release is missing or already has an app asset.
           names=$(gh release view "$TAG" --repo "$REPO" --json assets --jq '.assets[].name')
