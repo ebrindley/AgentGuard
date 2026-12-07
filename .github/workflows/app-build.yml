@@ -1,21 +1,11 @@
-# Builds the native app ad hoc signed and runs its package tests. Not a required
-# check; the app's release build is .github/workflows/release-app.yml.
+# Builds the native app ad hoc signed and runs its package tests on pull requests.
+# Not a required check; the app's release build is .github/workflows/release-app.yml.
+# It does not run again after a merge, so it does not take a macOS runner from
+# Full validation.
 name: App build
 
 on:
   pull_request:
-    paths:
-      - "app/**"
-      - "scripts/build-app.zsh"
-      - "scripts/compile-icon.zsh"
-      - "scripts/release.sh"
-      - "scripts/bootstrap.zsh"
-      - "engine/**"
-      - "installer/**"
-      - "profiles/**"
-      - ".github/workflows/app-build.yml"
-  push:
-    branches: [main]
     paths:
       - "app/**"
       - "scripts/build-app.zsh"

@@ -101,16 +101,50 @@ jobs:
         run: zsh test/release.sh
       - if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: zsh test/bootstrap.sh
-      - if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+      # On macOS 26 the installers job runs it.
+      - if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.os == 'macos-15' }}
         run: zsh test/install.sh
       - if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: zsh test/pi-commands.sh
       - if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: zsh test/grok-install.sh
+      # test/opencode-v2-native.mjs takes OpenCode V2 and V1 from their own npm folders.
+      - id: v2-setup
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          npm install --prefix "$RUNNER_TEMP/opencode-v2" @opencode/cli@2.0.32
+          npm install --prefix "$RUNNER_TEMP/opencode-v1" opencode-ai@1.18.33
+      - name: OpenCode V2
+        if: ${{ !cancelled() && steps.v2-setup.outcome == 'success' }}
+        run: node test/opencode-v2-native.mjs
+        env:
+          AG_TEST_OPENCODE: ${{ runner.temp }}/opencode-v2/node_modules/.bin/opencode
+          AG_TEST_OPENCODE_V1: ${{ runner.temp }}/opencode-v1/node_modules/.bin/opencode
+
+  # The two slowest suites on macOS 26, apart from the others so that both finish
+  # sooner. GitHub runs at most five macOS jobs at a time; Full validation uses five.
+  installers:
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24'
+      - id: setup
+        run: |
+          brew install ripgrep
+          rg --version
+          npm install -g opencode-ai@1.18.33
+          opencode --version
+      - if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: zsh test/install.sh
       # The migration suite makes its OpenCode Guard installs with OpenCode Guard's own
       # unmodified installer, which stops on macOS 15: its `plutil -remove CFBundleIconName`
       # finds no such key in the app osacompile builds there.
-      - if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.os != 'macos-15' }}
+      - if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: zsh test/migrate.sh
 
   migrate-pi:
@@ -131,29 +165,8 @@ jobs:
       # The case with both old guards is skipped on macOS 15.
       - run: zsh test/migrate-pi.sh
 
-  opencode-v2:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-15, macos-26]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
-        with:
-          node-version: '24'
-      - run: npm install --prefix "$RUNNER_TEMP/opencode-v2" @opencode/cli@2.0.32
-      - run: npm install --prefix "$RUNNER_TEMP/opencode-v1" opencode-ai@1.18.33
-      - run: node test/opencode-v2-native.mjs
-        env:
-          AG_TEST_OPENCODE: ${{ runner.temp }}/opencode-v2/node_modules/.bin/opencode
-          AG_TEST_OPENCODE_V1: ${{ runner.temp }}/opencode-v1/node_modules/.bin/opencode
-
   full-tests:
-    needs: [suites, migrate-pi, opencode-v2]
+    needs: [suites, installers, migrate-pi]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -164,7 +177,7 @@ jobs:
           import json
           import os
           needs = json.loads(os.environ['NEEDS'])
-          passed = all(needs[job]['result'] == 'success' for job in ('suites', 'migrate-pi', 'opencode-v2'))
+          passed = all(needs[job]['result'] == 'success' for job in ('suites', 'installers', 'migrate-pi'))
           if not passed:
               raise SystemExit('Required test jobs did not complete as expected: ' + json.dumps(needs))
           PYTHON
