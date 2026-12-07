@@ -428,6 +428,14 @@ opencode_managed() {
   opencode_client_exited
   wait $opencode_server_pid || true
   trap - CHLD
+  # Quitting the app stops its server first and the client a moment later, so
+  # only a client still running after the grace period has lost its server.
+  if (( ! opencode_client_done )); then
+    zmodload zsh/datetime
+    float deadline=$(( EPOCHREALTIME + ${opencode_client_grace:-10} ))
+    while kill -0 $opencode_client_pid 2>/dev/null && (( EPOCHREALTIME < deadline )); do sleep 0.1; done
+    kill -0 $opencode_client_pid 2>/dev/null || opencode_client_done=1
+  fi
   if (( ! opencode_client_done )); then
     # In the Desktop app note only logs; an alert tells the user why it closed.
     if (( $+functions[alert] )); then
