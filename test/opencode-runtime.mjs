@@ -357,28 +357,28 @@ for (const response of ["0:stopped", "0:disabled", "1:", "0:starting"]) {
 }
 console.log("ok OpenCode V2 service status: running, inactive and unknown for the incumbent check and readiness wait")
 
-// Quitting the app stops its server before the client exits: a client that follows
-// within the grace period is a normal quit; one still running has lost its server.
-const serverEnds = client => `
+// A server asked to stop (quitting the app, or opencode service stop) ends the
+// launch normally; a crashed one is reported. The client is ended either way.
+const serverEnds = status => `
   functions -c fake fixture_fake
   fake() {
     local -a a=("$@")
     [[ $a[1] == -D ]] && a=("\${(@)a[3,-1]}")
     [[ \${a[2]:-} == service ]] && { fixture_fake "$@"; return }
-    [[ \${a[2]:-} == serve ]] && exec /bin/sleep 0.3
-    ${client}
+    [[ \${a[2]:-} == serve ]] && { /bin/sleep 0.3; exit ${status} }
+    exec /bin/sleep 30
   }
   alert() { print -ru2 -- "alert: $*"; }
-  opencode_client_grace=1
   ${launch}`
-result = managed(["0:stopped", "0:http://127.0.0.1:4096"], serverEnds('/bin/sleep 0.8; print -r -- client quit'))
-assert.equal(result.status, 0, result.stderr)
-assert.equal(result.stdout.trim(), "client quit")
-assert.doesNotMatch(result.stderr, /server stopped/)
-result = managed(["0:stopped", "0:http://127.0.0.1:4096"], serverEnds('exec /bin/sleep 30'))
+for (const status of [130, 143]) {
+  result = managed(["0:stopped", "0:http://127.0.0.1:4096"], serverEnds(status))
+  assert.equal(result.status, 0, result.stderr)
+  assert.doesNotMatch(result.stderr, /server stopped/)
+}
+result = managed(["0:stopped", "0:http://127.0.0.1:4096"], serverEnds(1))
 assert.equal(result.status, 1, result.stderr)
 assert.match(result.stderr, /alert: OpenCode V2 server stopped; closing its client/)
-console.log("ok OpenCode V2 quit: a client that follows its server out is a normal exit; one left running has lost it")
+console.log("ok OpenCode V2 quit: a server asked to stop ends the launch normally; a crashed one is reported")
 
 // Launches inside a sandbox Agent Guard did not create (decision D10). Runs
 // outside any sandbox; the outer sandbox is applied here with sandbox-exec.

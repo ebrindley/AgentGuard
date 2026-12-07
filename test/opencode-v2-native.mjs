@@ -353,7 +353,7 @@ for (const mode of selected) {
     const service = spawnSync(cli, ["service", "status"], { env, encoding: "utf8", timeout: 10000 })
     if (service.stdout.trim() !== "stopped") spawnSync(cli, ["service", "stop"], { env, timeout: 10000 })
     assert.equal(service.stdout.trim(), "stopped", "a disconnected client must not leave a replacement service")
-    assert.equal(code, mode === "gui-server-stop" ? 1 : 143, `${error}\n${output}`)
+    assert.equal(code, mode === "gui-server-stop" ? 0 : 143, `${error}\n${output}`)
     if (mode === "gui-signal") assert.ok(existsSync(join(project, "client-ready")), error)
     console.log(`ok OpenCode V2 ${mode}: client and server lifetime coupled`)
     continue
