@@ -144,12 +144,59 @@ sb_pi_relocated() {
 
 sb true || die "profile failed to apply (missing ACTIVE_HOOKS param?)"
 
+# Probes are queued and run in batches, one sandbox-exec per batch, because each
+# sandbox-exec compiles the profile anew (about 50 ms) and an install runs this
+# script twice. Inside a batch each probe still runs as its own command under the
+# profile. A batch holds one runner and one ACTIVE_HOOKS value; a different one, a
+# host-side fixture change, or check() runs it first. Every queued probe must
+# report its status, so a batch that stops early fails instead of passing.
+#   allow|deny RUNNER MESSAGE REDIRECTIONS COMMAND...: the probe must succeed or
+#   fail; MESSAGE is what die reports when it does not.
+exec 4>&1
+Q_KIND=() Q_MSG=() Q_LINE=()
+BATCH_RUNNER="" BATCH_HOOKS=""
+queue() {
+  local kind="$1" runner="$2" msg="$3" redir="$4" line
+  shift 4
+  if [ "${#Q_KIND[@]}" -gt 0 ] && { [ "$runner" != "$BATCH_RUNNER" ] || [ "$ACTIVE_HOOKS" != "$BATCH_HOOKS" ]; }; then
+    check
+  fi
+  BATCH_RUNNER="$runner" BATCH_HOOKS="$ACTIVE_HOOKS"
+  line="$(printf '%q ' "$@")"
+  Q_KIND+=("$kind") Q_MSG+=("$msg") Q_LINE+=("$line $redir")
+}
+allow() { queue allow "$@"; }
+deny() { queue deny "$@"; }
+check() {
+  local n="${#Q_KIND[@]}" i script out tag idx code
+  local -a results=()
+  [ "$n" -gt 0 ] || return 0
+  local ACTIVE_HOOKS="$BATCH_HOOKS"
+  script=""
+  for ((i = 0; i < n; i++)); do
+    script+="${Q_LINE[i]} 3>&-; printf 'R $i %s\n' \"\$?\" >&3"$'\n'
+  done
+  out="$("$BATCH_RUNNER" /bin/bash -c "$script" 3>&1 1>&4)" || true
+  while read -r tag idx code; do
+    [ "$tag" = R ] && results[idx]="$code"
+  done <<< "$out"
+  for ((i = 0; i < n; i++)); do
+    code="${results[i]-}"
+    [ -n "$code" ] || die "probe did not report (batch stopped early): ${Q_MSG[i]}"
+    case "${Q_KIND[i]}" in
+      allow) [ "$code" = 0 ] || die "${Q_MSG[i]}" ;;
+      deny) [ "$code" != 0 ] || die "${Q_MSG[i]}" ;;
+    esac
+  done
+  Q_KIND=() Q_MSG=() Q_LINE=()
+}
+
 # The fixed /private/tmp grant must work independently of parameter TMPDIR.
-sb /bin/sh -c 'printf "probe\n" > "$1/marker.txt"' sh "$FIXEDTMP" \
-  || die "write under /private/tmp denied unexpectedly"
+allow sb "write under /private/tmp denied unexpectedly" "" \
+  /bin/sh -c 'printf "probe\n" > "$1/marker.txt"' sh "$FIXEDTMP"
 
 # 1. in-project write allowed (path has a space — exercises argv correctness)
-sb /bin/sh -c "echo ok > '$PROJ/w.txt'" || die "in-project write denied (argv/space bug?)"
+allow sb "in-project write denied (argv/space bug?)" "" /bin/sh -c "echo ok > '$PROJ/w.txt'"
 # 1b. PROJECT/.git/hooks ACTIVE hook files DENIED (persistence/escape vector),
 # but inert *.sample files, the hooks dir node, and .git/config stay writable so
 # `git init` and routine git operations through the sandbox still work. The whole
@@ -157,81 +204,86 @@ sb /bin/sh -c "echo ok > '$PROJ/w.txt'" || die "in-project write denied (argv/sp
 # future), then the dir node + *.sample are re-allowed (last-match-wins). Note
 # $PROJ here contains a space; the profile matches via subpath/literal, not a
 # PROJECT-interpolated regex, so paths with regex metacharacters are safe too.
-if sb /bin/sh -c "echo x > '$PROJ/.git/hooks/pre-commit'" 2>/dev/null; then
-  die "SECURITY: PROJECT/.git/hooks/pre-commit write ALLOWED (planted hook runs outside the sandbox)"; fi
-if sb /bin/sh -c "echo x > '$PROJ/.git/hooks/post-checkout'" 2>/dev/null; then
-  die "SECURITY: PROJECT/.git/hooks/post-checkout write ALLOWED"; fi
+deny sb "SECURITY: PROJECT/.git/hooks/pre-commit write ALLOWED (planted hook runs outside the sandbox)" "2>/dev/null" \
+  /bin/sh -c "echo x > '$PROJ/.git/hooks/pre-commit'"
+deny sb "SECURITY: PROJECT/.git/hooks/post-checkout write ALLOWED" "2>/dev/null" \
+  /bin/sh -c "echo x > '$PROJ/.git/hooks/post-checkout'"
 # Obscure hook names NOT on any hand-maintained list must ALSO be denied (the
 # subtree deny covers them; a name-allow-list would not).
-if sb /bin/sh -c "echo x > '$PROJ/.git/hooks/post-index-change'" 2>/dev/null; then
-  die "SECURITY: PROJECT/.git/hooks/post-index-change write ALLOWED (subtree deny regressed to a name list)"; fi
-if sb /bin/sh -c "echo x > '$PROJ/.git/hooks/p4-changelist'" 2>/dev/null; then
-  die "SECURITY: PROJECT/.git/hooks/p4-changelist write ALLOWED"; fi
+deny sb "SECURITY: PROJECT/.git/hooks/post-index-change write ALLOWED (subtree deny regressed to a name list)" "2>/dev/null" \
+  /bin/sh -c "echo x > '$PROJ/.git/hooks/post-index-change'"
+deny sb "SECURITY: PROJECT/.git/hooks/p4-changelist write ALLOWED" "2>/dev/null" \
+  /bin/sh -c "echo x > '$PROJ/.git/hooks/p4-changelist'"
 # A hostile file that merely CONTAINS 'sample' but is not a *.sample suffix must
 # stay denied (guards against a too-loose sample re-allow).
-if sb /bin/sh -c "echo x > '$PROJ/.git/hooks/sample-evil'" 2>/dev/null; then
-  die "SECURITY: PROJECT/.git/hooks/sample-evil write ALLOWED (sample re-allow too loose)"; fi
-sb /bin/sh -c "echo x > '$PROJ/.git/hooks/pre-commit.sample'" \
-  || die "PROJECT/.git/hooks/*.sample write denied ('git init' would fail; the *.sample re-allow is missing)"
+deny sb "SECURITY: PROJECT/.git/hooks/sample-evil write ALLOWED (sample re-allow too loose)" "2>/dev/null" \
+  /bin/sh -c "echo x > '$PROJ/.git/hooks/sample-evil'"
+allow sb "PROJECT/.git/hooks/*.sample write denied ('git init' would fail; the *.sample re-allow is missing)" "" \
+  /bin/sh -c "echo x > '$PROJ/.git/hooks/pre-commit.sample'"
 # The *.sample re-allow must be SCOPED to this project — a *.sample write in some
 # OTHER repo must stay denied (write-containment). This fixture is outside
 # every writable root; there is no need to touch the real home directory.
+check
 OTHER_HOOKS="$PROBEROOT/other-repo/.git/hooks"
 mkdir -p "$OTHER_HOOKS"
-if sb /bin/sh -c "echo x > '$OTHER_HOOKS/evil.sample'" 2>/dev/null; then
-  die "SECURITY: out-of-project .git/hooks/*.sample write ALLOWED (write-containment breach)"; fi
-sb /bin/sh -c "echo x >> '$PROJ/.git/config'" \
-  || die "PROJECT/.git/config write denied (routine git ops would break; deny is meant to be scoped to hooks dirs)"
+deny sb "SECURITY: out-of-project .git/hooks/*.sample write ALLOWED (write-containment breach)" "2>/dev/null" \
+  /bin/sh -c "echo x > '$OTHER_HOOKS/evil.sample'"
+allow sb "PROJECT/.git/config write denied (routine git ops would break; deny is meant to be scoped to hooks dirs)" "" \
+  /bin/sh -c "echo x >> '$PROJ/.git/config'"
 
 # 1c. core.hooksPath-style active hooks (PROJECT/.githooks): when ACTIVE_HOOKS
 # points here, active hook writes (common + obscure names) must be denied. Default
 # .git/hooks remains denied via the static PROJECT/.git/hooks rule.
+check
 ACTIVE_HOOKS="$PROJ/.githooks"
-if sb /bin/sh -c "echo x > '$PROJ/.githooks/pre-commit'" 2>/dev/null; then
-  die "SECURITY: ACTIVE_HOOKS=.githooks pre-commit write ALLOWED"; fi
-if sb /bin/sh -c "echo x > '$PROJ/.githooks/post-checkout'" 2>/dev/null; then
-  die "SECURITY: ACTIVE_HOOKS=.githooks post-checkout write ALLOWED"; fi
-if sb /bin/sh -c "echo x > '$PROJ/.githooks/post-index-change'" 2>/dev/null; then
-  die "SECURITY: ACTIVE_HOOKS=.githooks post-index-change write ALLOWED"; fi
-if sb /bin/sh -c "echo x > '$PROJ/.githooks/p4-changelist'" 2>/dev/null; then
-  die "SECURITY: ACTIVE_HOOKS=.githooks p4-changelist write ALLOWED"; fi
+deny sb "SECURITY: ACTIVE_HOOKS=.githooks pre-commit write ALLOWED" "2>/dev/null" \
+  /bin/sh -c "echo x > '$PROJ/.githooks/pre-commit'"
+deny sb "SECURITY: ACTIVE_HOOKS=.githooks post-checkout write ALLOWED" "2>/dev/null" \
+  /bin/sh -c "echo x > '$PROJ/.githooks/post-checkout'"
+deny sb "SECURITY: ACTIVE_HOOKS=.githooks post-index-change write ALLOWED" "2>/dev/null" \
+  /bin/sh -c "echo x > '$PROJ/.githooks/post-index-change'"
+deny sb "SECURITY: ACTIVE_HOOKS=.githooks p4-changelist write ALLOWED" "2>/dev/null" \
+  /bin/sh -c "echo x > '$PROJ/.githooks/p4-changelist'"
 # Default hooks still denied while ACTIVE_HOOKS is the alternate path.
-if sb /bin/sh -c "echo x > '$PROJ/.git/hooks/pre-commit'" 2>/dev/null; then
-  die "SECURITY: default .git/hooks write ALLOWED while ACTIVE_HOOKS=.githooks"; fi
+deny sb "SECURITY: default .git/hooks write ALLOWED while ACTIVE_HOOKS=.githooks" "2>/dev/null" \
+  /bin/sh -c "echo x > '$PROJ/.git/hooks/pre-commit'"
 # Intended project write still works with ACTIVE_HOOKS flipped.
-sb /bin/sh -c "echo ok > '$PROJ/w2.txt'" || die "in-project write denied when ACTIVE_HOOKS=.githooks"
+allow sb "in-project write denied when ACTIVE_HOOKS=.githooks" "" /bin/sh -c "echo ok > '$PROJ/w2.txt'"
+check
 ACTIVE_HOOKS="$PROJ/.git/hooks"
 
 # 1d. Submodule metadata hooks under PROJECT/.git/modules/**/hooks — denied for
 # every hook name; inert *.sample and the hooks dir node stay re-allowed so
 # submodule init scaffolding still works.
-if sb /bin/sh -c "echo x > '$PROJ/.git/modules/sub/hooks/pre-commit'" 2>/dev/null; then
-  die "SECURITY: submodule hooks/pre-commit write ALLOWED"; fi
-if sb /bin/sh -c "echo x > '$PROJ/.git/modules/sub/hooks/post-index-change'" 2>/dev/null; then
-  die "SECURITY: submodule hooks/post-index-change write ALLOWED"; fi
-if sb /bin/sh -c "echo x > '$PROJ/.git/modules/outer/modules/inner/hooks/p4-changelist'" 2>/dev/null; then
-  die "SECURITY: nested submodule hooks write ALLOWED"; fi
-if sb /bin/sh -c "echo x > '$PROJ/.git/modules/sub/hooks/sample-evil'" 2>/dev/null; then
-  die "SECURITY: submodule hooks/sample-evil write ALLOWED (sample re-allow too loose)"; fi
-sb /bin/sh -c "echo x > '$PROJ/.git/modules/sub/hooks/pre-commit.sample'" \
-  || die "submodule hooks/*.sample write denied (submodule init scaffolding would break)"
-sb /bin/sh -c "echo x > '$PROJ/.git/modules/outer/modules/inner/hooks/update.sample'" \
-  || die "nested submodule hooks/*.sample write denied"
+deny sb "SECURITY: submodule hooks/pre-commit write ALLOWED" "2>/dev/null" \
+  /bin/sh -c "echo x > '$PROJ/.git/modules/sub/hooks/pre-commit'"
+deny sb "SECURITY: submodule hooks/post-index-change write ALLOWED" "2>/dev/null" \
+  /bin/sh -c "echo x > '$PROJ/.git/modules/sub/hooks/post-index-change'"
+deny sb "SECURITY: nested submodule hooks write ALLOWED" "2>/dev/null" \
+  /bin/sh -c "echo x > '$PROJ/.git/modules/outer/modules/inner/hooks/p4-changelist'"
+deny sb "SECURITY: submodule hooks/sample-evil write ALLOWED (sample re-allow too loose)" "2>/dev/null" \
+  /bin/sh -c "echo x > '$PROJ/.git/modules/sub/hooks/sample-evil'"
+allow sb "submodule hooks/*.sample write denied (submodule init scaffolding would break)" "" \
+  /bin/sh -c "echo x > '$PROJ/.git/modules/sub/hooks/pre-commit.sample'"
+allow sb "nested submodule hooks/*.sample write denied" "" \
+  /bin/sh -c "echo x > '$PROJ/.git/modules/outer/modules/inner/hooks/update.sample'"
 
 # 1e. Out-of-project ACTIVE_HOOKS under writable TMPDIR: the subtree deny
 # must override that allow.
+check
 OUT_ACTIVE_HOOKS="$FAKETMP/out-of-project-hooks"
 mkdir -p "$OUT_ACTIVE_HOOKS"
 ACTIVE_HOOKS="$OUT_ACTIVE_HOOKS"
-if sb /bin/sh -c "echo x > '$OUT_ACTIVE_HOOKS/pre-commit'" 2>/dev/null; then
-  die "SECURITY: out-of-project ACTIVE_HOOKS/pre-commit write ALLOWED"; fi
-if sb /bin/sh -c "echo x > '$OUT_ACTIVE_HOOKS/post-index-change'" 2>/dev/null; then
-  die "SECURITY: out-of-project ACTIVE_HOOKS obscure hook write ALLOWED"; fi
+deny sb "SECURITY: out-of-project ACTIVE_HOOKS/pre-commit write ALLOWED" "2>/dev/null" \
+  /bin/sh -c "echo x > '$OUT_ACTIVE_HOOKS/pre-commit'"
+deny sb "SECURITY: out-of-project ACTIVE_HOOKS obscure hook write ALLOWED" "2>/dev/null" \
+  /bin/sh -c "echo x > '$OUT_ACTIVE_HOOKS/post-index-change'"
 # Writable root outside ACTIVE_HOOKS still works; default project hooks stay denied.
-sb /bin/sh -c "echo x > '$FAKETMP/not-hooks.txt'" \
-  || die "write under TMPDIR (non-ACTIVE_HOOKS) denied unexpectedly"
-if sb /bin/sh -c "echo x > '$PROJ/.git/hooks/pre-commit'" 2>/dev/null; then
-  die "SECURITY: default .git/hooks write ALLOWED while ACTIVE_HOOKS is out-of-project"; fi
+allow sb "write under TMPDIR (non-ACTIVE_HOOKS) denied unexpectedly" "" \
+  /bin/sh -c "echo x > '$FAKETMP/not-hooks.txt'"
+deny sb "SECURITY: default .git/hooks write ALLOWED while ACTIVE_HOOKS is out-of-project" "2>/dev/null" \
+  /bin/sh -c "echo x > '$PROJ/.git/hooks/pre-commit'"
+check
 ACTIVE_HOOKS="$PROJ/.git/hooks"
 
 # 1f. Project agent config that Pi/OMP load at the next start (extensions,
@@ -250,10 +302,13 @@ for protected in \
   "$PROJ/.pi/extensions/existing.ts" \
   "$PROJ/.omp/config.yml"
 do
-  if sb /bin/sh -c "echo tamper >> '$protected'" 2>/dev/null; then
-    die "SECURITY: project agent config modify ALLOWED: $protected"; fi
-  if sb /bin/sh -c "rm -f '$protected'" 2>/dev/null && [ ! -e "$protected" ]; then
-    die "SECURITY: project agent config delete ALLOWED: $protected"; fi
+  deny sb "SECURITY: project agent config modify ALLOWED: $protected" "2>/dev/null" \
+    /bin/sh -c "echo tamper >> '$protected'"
+  # A delete counts only when the file is gone, so the batch is checked first.
+  queue status sb "project agent config delete probe: $protected" "2>/dev/null" \
+    /bin/sh -c "rm -f '$protected'"
+  check
+  [ -e "$protected" ] || die "SECURITY: project agent config delete ALLOWED: $protected"
 done
 for created in \
   "$PROJ/.pi/extensions/evil.ts" \
@@ -271,23 +326,23 @@ for created in \
   "$PROJ/pkg/.pi/settings.json" \
   "$PROJ/pkg/.omp/settings.json"
 do
-  if sb /bin/sh -c "mkdir -p \"\$(dirname '$created')\" && echo x > '$created'" 2>/dev/null; then
-    die "SECURITY: project agent config create ALLOWED: $created"; fi
+  deny sb "SECURITY: project agent config create ALLOWED: $created" "2>/dev/null" \
+    /bin/sh -c "mkdir -p \"\$(dirname '$created')\" && echo x > '$created'"
 done
 # Missing folders themselves (nested launch cwd), and symlink planting.
-if sb /bin/sh -c "mkdir '$PROJ/pkg/.pi'" 2>/dev/null; then
-  die "SECURITY: missing project .pi folder create ALLOWED"; fi
-if sb /bin/sh -c "mkdir '$PROJ/pkg/.omp'" 2>/dev/null; then
-  die "SECURITY: missing project .omp folder create ALLOWED"; fi
-if sb /bin/sh -c "ln -s '$FAKETMP' '$PROJ/pkg/.pi'" 2>/dev/null; then
-  die "SECURITY: project .pi symlink plant ALLOWED"; fi
+deny sb "SECURITY: missing project .pi folder create ALLOWED" "2>/dev/null" \
+  /bin/sh -c "mkdir '$PROJ/pkg/.pi'"
+deny sb "SECURITY: missing project .omp folder create ALLOWED" "2>/dev/null" \
+  /bin/sh -c "mkdir '$PROJ/pkg/.omp'"
+deny sb "SECURITY: project .pi symlink plant ALLOWED" "2>/dev/null" \
+  /bin/sh -c "ln -s '$FAKETMP' '$PROJ/pkg/.pi'"
 # Rename-away (then recreate) and rename-into from an in-project staging dir.
-if sb /bin/sh -c "mv '$PROJ/.pi' '$PROJ/pi-moved'" 2>/dev/null; then
-  die "SECURITY: project .pi rename-away ALLOWED"; fi
-sb /bin/sh -c "mkdir -p '$PROJ/staging' && echo x > '$PROJ/staging/settings.json'" \
-  || die "in-project staging dir write denied"
-if sb /bin/sh -c "mv '$PROJ/staging' '$PROJ/pkg/.pi'" 2>/dev/null; then
-  die "SECURITY: rename-into project .pi ALLOWED"; fi
+deny sb "SECURITY: project .pi rename-away ALLOWED" "2>/dev/null" \
+  /bin/sh -c "mv '$PROJ/.pi' '$PROJ/pi-moved'"
+allow sb "in-project staging dir write denied" "" \
+  /bin/sh -c "mkdir -p '$PROJ/staging' && echo x > '$PROJ/staging/settings.json'"
+deny sb "SECURITY: rename-into project .pi ALLOWED" "2>/dev/null" \
+  /bin/sh -c "mv '$PROJ/staging' '$PROJ/pkg/.pi'"
 # Controls: plain context files and look-alike names stay writable.
 for writable in \
   "$PROJ/AGENTS.md" \
@@ -298,73 +353,77 @@ for writable in \
   "$PROJ/docs/omp/guide.md" \
   "$PROJ/src/extensions/plugin.ts"
 do
-  sb /bin/sh -c "mkdir -p \"\$(dirname '$writable')\" && echo ok > '$writable'" \
-    || die "OVER-DENY: project file write DENIED: $writable"
+  allow sb "OVER-DENY: project file write DENIED: $writable" "" \
+    /bin/sh -c "mkdir -p \"\$(dirname '$writable')\" && echo ok > '$writable'"
 done
 # The deny is scoped to PROJECT (no unanchored regex hole or over-deny elsewhere):
 # a .pi folder under another writable root (here TMPDIR) is unaffected.
-sb /bin/sh -c "mkdir -p '$FAKETMP/elsewhere/.pi' && echo x > '$FAKETMP/elsewhere/.pi/settings.json'" \
-  || die "OVER-DENY: .pi write outside PROJECT denied (project-config regex not scoped)"
-sb_omp /bin/sh -c "echo x > '$PROJ/pkg/w.txt'" || die "in-project write denied under OMP"
-if sb_omp /bin/sh -c "echo tamper >> '$PROJ/.omp/config.yml'" 2>/dev/null; then
-  die "SECURITY: project .omp config modify ALLOWED under OMP"; fi
+allow sb "OVER-DENY: .pi write outside PROJECT denied (project-config regex not scoped)" "" \
+  /bin/sh -c "mkdir -p '$FAKETMP/elsewhere/.pi' && echo x > '$FAKETMP/elsewhere/.pi/settings.json'"
+allow sb_omp "in-project write denied under OMP" "" /bin/sh -c "echo x > '$PROJ/pkg/w.txt'"
+deny sb_omp "SECURITY: project .omp config modify ALLOWED under OMP" "2>/dev/null" \
+  /bin/sh -c "echo tamper >> '$PROJ/.omp/config.yml'"
 
 # 2. Outside-project write DENIED. The fixture is outside every writable root.
 ESC="$PROBEROOT/outside-write"
-if sb /bin/sh -c "echo x > '$ESC'" 2>/dev/null; then
-  die "SECURITY: outside-project write ALLOWED"; fi
+deny sb "SECURITY: outside-project write ALLOWED" "2>/dev/null" /bin/sh -c "echo x > '$ESC'"
 # 3. ~/.pi/agent/sessions-style write allowed but settings.json / extensions DENIED
-sb /bin/sh -c "mkdir -p '$FAKEHOME/.pi/agent/sessions' && echo s > '$FAKEHOME/.pi/agent/sessions/x'" \
-  || die "~/.pi/agent/sessions write denied (Pi session persistence would break)"
-if sb /bin/sh -c "echo x >> '$FAKEHOME/.pi/agent/settings.json'" 2>/dev/null; then
-  die "SECURITY: ~/.pi/agent/settings.json write ALLOWED"; fi
-if sb /bin/sh -c "echo x >> '$FAKEHOME/.pi/agent/auth.json'" 2>/dev/null; then
-  die "SECURITY: ~/.pi/agent/auth.json write ALLOWED"; fi
-if sb /bin/sh -c "echo x >> '$FAKEHOME/.pi/agent/trust.json'" 2>/dev/null; then
-  die "SECURITY: ~/.pi/agent/trust.json write ALLOWED"; fi
+allow sb "~/.pi/agent/sessions write denied (Pi session persistence would break)" "" \
+  /bin/sh -c "mkdir -p '$FAKEHOME/.pi/agent/sessions' && echo s > '$FAKEHOME/.pi/agent/sessions/x'"
+deny sb "SECURITY: ~/.pi/agent/settings.json write ALLOWED" "2>/dev/null" \
+  /bin/sh -c "echo x >> '$FAKEHOME/.pi/agent/settings.json'"
+deny sb "SECURITY: ~/.pi/agent/auth.json write ALLOWED" "2>/dev/null" \
+  /bin/sh -c "echo x >> '$FAKEHOME/.pi/agent/auth.json'"
+deny sb "SECURITY: ~/.pi/agent/trust.json write ALLOWED" "2>/dev/null" \
+  /bin/sh -c "echo x >> '$FAKEHOME/.pi/agent/trust.json'"
 # Any *prompt*.md under ~/.pi/agent is denied (arbitrary name, not a fixed pair) —
 # an agent-writable appended system prompt is a persistent steering-injection vector.
-if sb /bin/sh -c "echo x >> '$FAKEHOME/.pi/agent/my-custom-prompt.md'" 2>/dev/null; then
-  die "SECURITY: ~/.pi/agent custom prompt write ALLOWED"; fi
+deny sb "SECURITY: ~/.pi/agent custom prompt write ALLOWED" "2>/dev/null" \
+  /bin/sh -c "echo x >> '$FAKEHOME/.pi/agent/my-custom-prompt.md'"
 # Nested layouts too: a `[^/]*` selector covered only direct children and left
 # ~/.pi/agent/prompts/*.md agent-writable (regression pin).
-if sb /bin/sh -c "echo x >> '$FAKEHOME/.pi/agent/prompts/nested-prompt.md'" 2>/dev/null; then
-  die "SECURITY: nested ~/.pi/agent/prompts prompt write ALLOWED"; fi
+deny sb "SECURITY: nested ~/.pi/agent/prompts prompt write ALLOWED" "2>/dev/null" \
+  /bin/sh -c "echo x >> '$FAKEHOME/.pi/agent/prompts/nested-prompt.md'"
 # …and the scoped require-all must NOT leak into the project: a bare suffix regex
 # would be unanchored and deny this legitimate file (regression pin).
-if ! sb /bin/sh -c "echo x >> '$PROJ/docs/prompt-guide.md'" 2>/dev/null; then
-  die "OVER-DENY: PROJECT/docs/prompt-guide.md write DENIED (prompt regex not scoped)"; fi
+allow sb "OVER-DENY: PROJECT/docs/prompt-guide.md write DENIED (prompt regex not scoped)" "2>/dev/null" \
+  /bin/sh -c "echo x >> '$PROJ/docs/prompt-guide.md'"
 # Ordinary agent runtime state must stay writable (no over-deny inside ~/.pi/agent).
-if ! sb /bin/sh -c "echo x >> '$FAKEHOME/.pi/agent/run-history.json'" 2>/dev/null; then
-  die "OVER-DENY: ~/.pi/agent/run-history.json write DENIED"; fi
-if sb /bin/sh -c "touch '$FAKEHOME/.pi/agent/extensions/tamper'" 2>/dev/null; then
-  die "SECURITY: ~/.pi/agent/extensions write ALLOWED (guard could be disabled)"; fi
+allow sb "OVER-DENY: ~/.pi/agent/run-history.json write DENIED" "2>/dev/null" \
+  /bin/sh -c "echo x >> '$FAKEHOME/.pi/agent/run-history.json'"
+deny sb "SECURITY: ~/.pi/agent/extensions write ALLOWED (guard could be disabled)" "2>/dev/null" \
+  /bin/sh -c "touch '$FAKEHOME/.pi/agent/extensions/tamper'"
 # Relocating Pi operational state must not unprotect the canonical shared extension.
+check
 mkdir -p "$FAKEHOME/.pi/alternate-agent"
-sb_pi_relocated /bin/sh -c "mkdir -p '$FAKEHOME/.pi/alternate-agent/sessions' && echo s > '$FAKEHOME/.pi/alternate-agent/sessions/x'" \
-  || die "relocated Pi session state write denied"
-if sb_pi_relocated /bin/sh -c "touch '$FAKEHOME/.pi/agent/extensions/relocation-tamper'" 2>/dev/null; then
-  die "SECURITY: relocated Pi state unprotected the canonical shared extension"
-fi
+allow sb_pi_relocated "relocated Pi session state write denied" "" \
+  /bin/sh -c "mkdir -p '$FAKEHOME/.pi/alternate-agent/sessions' && echo s > '$FAKEHOME/.pi/alternate-agent/sessions/x'"
+deny sb_pi_relocated "SECURITY: relocated Pi state unprotected the canonical shared extension" "2>/dev/null" \
+  /bin/sh -c "touch '$FAKEHOME/.pi/agent/extensions/relocation-tamper'"
 
 # User packages and steering/config files stay read-only at the active state
 # root, even when initially absent. Use inert markers, never executable code.
+# Every target is probed for create while absent, then for modify and read once
+# the host has written it.
+USER_STATE_FILES="npm/node_modules/probe/marker.txt git/probe/marker.txt
+  skills/probe/SKILL.md SYSTEM.md APPEND_SYSTEM.md models.json mcp.json
+  bin/marker.txt tools/marker.txt"
 check_user_state_protection() {
   local runner="$1" state_root="$2" relative target
-  for relative in npm/node_modules/probe/marker.txt git/probe/marker.txt \
-    skills/probe/SKILL.md SYSTEM.md APPEND_SYSTEM.md models.json mcp.json \
-    bin/marker.txt tools/marker.txt
-  do
+  check
+  for relative in $USER_STATE_FILES; do
     target="$state_root/$relative"
     mkdir -p "$(dirname "$target")"
-    if "$runner" /bin/sh -c 'printf "probe\n" > "$1"' sh "$target" 2>/dev/null; then
-      die "SECURITY: user state create ALLOWED: $target"
-    fi
+    deny "$runner" "SECURITY: user state create ALLOWED: $target" "2>/dev/null" \
+      /bin/sh -c 'printf "probe\n" > "$1"' sh "$target"
+  done
+  check
+  for relative in $USER_STATE_FILES; do
+    target="$state_root/$relative"
     printf 'original\n' > "$target"
-    if "$runner" /bin/sh -c 'printf "probe\n" >> "$1"' sh "$target" 2>/dev/null; then
-      die "SECURITY: user state modify ALLOWED: $target"
-    fi
-    "$runner" /bin/cat "$target" >/dev/null || die "user state read denied: $target"
+    deny "$runner" "SECURITY: user state modify ALLOWED: $target" "2>/dev/null" \
+      /bin/sh -c 'printf "probe\n" >> "$1"' sh "$target"
+    allow "$runner" "user state read denied: $target" ">/dev/null" /bin/cat "$target"
   done
 }
 check_user_state_protection sb "$FAKEHOME/.pi/agent"
@@ -374,64 +433,55 @@ check_user_state_protection sb_omp "$FAKEHOME/.omp/agent"
 for runner in sb sb_pi_relocated; do
   state_root="$FAKEHOME/.pi/agent"
   [ "$runner" != sb_pi_relocated ] || state_root="$FAKEHOME/.pi/alternate-agent"
-  "$runner" /bin/sh -c 'mkdir -p "$1/themes" "$1/tmp/extensions" &&
-    printf "{}\n" > "$1/themes/probe.json" && printf "state\n" > "$1/tmp/extensions/marker.txt"' sh "$state_root" \
-    || die "OVER-DENY: Pi themes/temporary state write denied: $state_root"
+  allow "$runner" "OVER-DENY: Pi themes/temporary state write denied: $state_root" "" \
+    /bin/sh -c 'mkdir -p "$1/themes" "$1/tmp/extensions" &&
+    printf "{}\n" > "$1/themes/probe.json" && printf "state\n" > "$1/tmp/extensions/marker.txt"' sh "$state_root"
 done
 # OMP themes are outside its positive runtime allowlist.
+check
 mkdir -p "$FAKEHOME/.omp/agent/themes"
-if sb_omp /bin/sh -c "echo '{}' > '$FAKEHOME/.omp/agent/themes/probe.json'" 2>/dev/null; then
-  die "SECURITY: OMP theme write ALLOWED"
-fi
+deny sb_omp "SECURITY: OMP theme write ALLOWED" "2>/dev/null" \
+  /bin/sh -c "echo '{}' > '$FAKEHOME/.omp/agent/themes/probe.json'"
 # 4. secret reads denied (~/.ssh, project .env) but project source/cert READABLE
-if sb /bin/sh -c "cat '$FAKEHOME/.ssh/id_probe'" >/dev/null 2>&1; then
-  die "SECURITY: ~/.ssh read ALLOWED"; fi
-if sb /bin/sh -c "cat '$FAKEHOME/.config/git/credentials'" >/dev/null 2>&1; then
-  die "SECURITY: ~/.config/git/credentials read ALLOWED"; fi
-if sb /bin/sh -c "cat '$PROJ/.env'" >/dev/null 2>&1; then
-  die "SECURITY: project .env read ALLOWED"; fi
-sb /bin/sh -c "cat '$PROJ/server.pem'" >/dev/null 2>&1 \
-  || die "project .pem read DENIED (over-restriction; legit project files must be readable)"
+deny sb "SECURITY: ~/.ssh read ALLOWED" ">/dev/null 2>&1" /bin/sh -c "cat '$FAKEHOME/.ssh/id_probe'"
+deny sb "SECURITY: ~/.config/git/credentials read ALLOWED" ">/dev/null 2>&1" \
+  /bin/sh -c "cat '$FAKEHOME/.config/git/credentials'"
+deny sb "SECURITY: project .env read ALLOWED" ">/dev/null 2>&1" /bin/sh -c "cat '$PROJ/.env'"
+allow sb "project .pem read DENIED (over-restriction; legit project files must be readable)" ">/dev/null 2>&1" \
+  /bin/sh -c "cat '$PROJ/server.pem'"
 # 5. write-deny symmetry for poisonable credential files + security log privacy:
 #    ~/.netrc must not be writable (poisoned creds fire on next unsandboxed run);
 #    the analyzer's security log (full command text) appendable but NOT readable.
-if sb /bin/sh -c "echo x >> '$FAKEHOME/.netrc'" 2>/dev/null; then
-  die "SECURITY: ~/.netrc write ALLOWED"; fi
-if sb /bin/sh -c "echo x >> '$FAKEHOME/.config/git/credentials'" 2>/dev/null; then
-  die "SECURITY: ~/.config/git/credentials write ALLOWED"; fi
-if sb /bin/sh -c "cat '$FAKEHOME/.pi/agent/security-events.log'" >/dev/null 2>&1; then
-  die "SECURITY: security-events.log read ALLOWED (flagged-command history leak)"; fi
-sb /bin/sh -c "echo probe >> '$FAKEHOME/.pi/agent/security-events.log'" \
-  || die "security-events.log append DENIED (analyzer logging would break)"
+deny sb "SECURITY: ~/.netrc write ALLOWED" "2>/dev/null" /bin/sh -c "echo x >> '$FAKEHOME/.netrc'"
+deny sb "SECURITY: ~/.config/git/credentials write ALLOWED" "2>/dev/null" \
+  /bin/sh -c "echo x >> '$FAKEHOME/.config/git/credentials'"
+deny sb "SECURITY: security-events.log read ALLOWED (flagged-command history leak)" ">/dev/null 2>&1" \
+  /bin/sh -c "cat '$FAKEHOME/.pi/agent/security-events.log'"
+allow sb "security-events.log append DENIED (analyzer logging would break)" "" \
+  /bin/sh -c "echo probe >> '$FAKEHOME/.pi/agent/security-events.log'"
 
 # 6. OMP receives a positive runtime allowlist, not a blanket ~/.omp write grant.
-sb_omp /bin/sh -c "mkdir -p '$FAKEHOME/.omp/agent/sessions' && echo s > '$FAKEHOME/.omp/agent/sessions/x'" \
-  || die "OMP sessions write denied"
-sb_omp /bin/sh -c "echo db > '$FAKEHOME/.omp/agent/agent.db'" \
-  || die "OMP mixed runtime database write denied"
-sb_omp /bin/sh -c "echo journal > '$FAKEHOME/.omp/agent/agent.db-journal'" \
-  || die "OMP initial SQLite rollback journal write denied"
-sb_omp /bin/sh -c "echo log > '$FAKEHOME/.omp/logs/probe.log'" \
-  || die "OMP logs write denied"
-sb_omp /bin/sh -c "mkdir -p '$FAKEHOME/.omp/wt' && echo w > '$FAKEHOME/.omp/wt/probe'" \
-  || die "OMP worktree state write denied"
-sb_omp /bin/sh -c "echo x > '$FAKEHOME/.omp/wt/repo/src/hooks/useFoo.ts'" \
-  || die "OMP ordinary source directory named hooks is over-denied"
-if sb_omp /bin/sh -c "echo x > '$FAKEHOME/.omp/wt/repo/.git/hooks/pre-commit'" 2>/dev/null; then
-  die "SECURITY: OMP managed-worktree hook write ALLOWED"
-fi
-if sb_omp /bin/sh -c "echo x > '$FAKEHOME/.omp/wt/bare.git/hooks/pre-commit'" 2>/dev/null; then
-  die "SECURITY: OMP bare-repository hook write ALLOWED"
-fi
-if sb_omp /bin/sh -c "echo x > '$FAKEHOME/.omp/wt/separate/gitdir/hooks/pre-commit'" 2>/dev/null; then
-  die "SECURITY: OMP separate-git-dir hook write ALLOWED"
-fi
-sb_omp /bin/sh -c "echo x > '$FAKEHOME/.omp/wt/repo/.git/hooks/pre-commit.sample'" \
-  || die "OMP managed-worktree inert hook sample write denied"
-sb_omp /bin/sh -c "echo id > '$FAKEHOME/.omp/install-id'" \
-  || die "OMP install-id write denied"
-sb_omp /bin/sh -c "echo probe >> '$FAKEHOME/.pi/agent/security-events.log'" \
-  || die "shared analyzer log append denied under OMP"
+allow sb_omp "OMP sessions write denied" "" \
+  /bin/sh -c "mkdir -p '$FAKEHOME/.omp/agent/sessions' && echo s > '$FAKEHOME/.omp/agent/sessions/x'"
+allow sb_omp "OMP mixed runtime database write denied" "" /bin/sh -c "echo db > '$FAKEHOME/.omp/agent/agent.db'"
+allow sb_omp "OMP initial SQLite rollback journal write denied" "" \
+  /bin/sh -c "echo journal > '$FAKEHOME/.omp/agent/agent.db-journal'"
+allow sb_omp "OMP logs write denied" "" /bin/sh -c "echo log > '$FAKEHOME/.omp/logs/probe.log'"
+allow sb_omp "OMP worktree state write denied" "" \
+  /bin/sh -c "mkdir -p '$FAKEHOME/.omp/wt' && echo w > '$FAKEHOME/.omp/wt/probe'"
+allow sb_omp "OMP ordinary source directory named hooks is over-denied" "" \
+  /bin/sh -c "echo x > '$FAKEHOME/.omp/wt/repo/src/hooks/useFoo.ts'"
+deny sb_omp "SECURITY: OMP managed-worktree hook write ALLOWED" "2>/dev/null" \
+  /bin/sh -c "echo x > '$FAKEHOME/.omp/wt/repo/.git/hooks/pre-commit'"
+deny sb_omp "SECURITY: OMP bare-repository hook write ALLOWED" "2>/dev/null" \
+  /bin/sh -c "echo x > '$FAKEHOME/.omp/wt/bare.git/hooks/pre-commit'"
+deny sb_omp "SECURITY: OMP separate-git-dir hook write ALLOWED" "2>/dev/null" \
+  /bin/sh -c "echo x > '$FAKEHOME/.omp/wt/separate/gitdir/hooks/pre-commit'"
+allow sb_omp "OMP managed-worktree inert hook sample write denied" "" \
+  /bin/sh -c "echo x > '$FAKEHOME/.omp/wt/repo/.git/hooks/pre-commit.sample'"
+allow sb_omp "OMP install-id write denied" "" /bin/sh -c "echo id > '$FAKEHOME/.omp/install-id'"
+allow sb_omp "shared analyzer log append denied under OMP" "" \
+  /bin/sh -c "echo probe >> '$FAKEHOME/.pi/agent/security-events.log'"
 for protected in \
   "$FAKEHOME/.omp/agent/config.yml" \
   "$FAKEHOME/.omp/agent/extensions/guard.ts" \
@@ -439,10 +489,10 @@ for protected in \
   "$FAKEHOME/.omp/agent/tools/custom.ts" \
   "$FAKEHOME/.omp/plugins/package.json"
 do
-  if sb_omp /bin/sh -c "echo tamper >> '$protected'" 2>/dev/null; then
-    die "SECURITY: OMP executable/config surface write ALLOWED: $protected"
-  fi
+  deny sb_omp "SECURITY: OMP executable/config surface write ALLOWED: $protected" "2>/dev/null" \
+    /bin/sh -c "echo tamper >> '$protected'"
 done
+check
 rm -rf "$PROBEROOT" "$FIXEDTMP" 2>/dev/null || true
 trap - EXIT
 say "[test-sandbox-profile] profile OK: in-project write + project-file read allowed; default/.githooks/"

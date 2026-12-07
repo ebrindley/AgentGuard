@@ -126,7 +126,7 @@
     {
       "file": "scripts/test-sandbox-profile.sh",
       "differences": [1, 4, 9, 12, 13],
-      "change": "sb, sb_omp and sb_pi_relocated pass the profile's AG_* parameters with inert values (the cache roots as HOME/.cache), read from the profile, since a missing parameter stops the profile from compiling. The relocated Pi fixture creates its root before confinement, as the launcher does, so the root pin does not deny first-launch runtime setup. check_user_state_protection also checks mcp.json, bin and tools at each Pi and OMP state root."
+      "change": "sb, sb_omp and sb_pi_relocated pass the profile's AG_* parameters with inert values (the cache roots as HOME/.cache), read from the profile, since a missing parameter stops the profile from compiling. The relocated Pi fixture creates its root before confinement, as the launcher does, so the root pin does not deny first-launch runtime setup. check_user_state_protection also checks mcp.json, bin and tools at each Pi and OMP state root, probing every target for create before writing them for the modify and read probes. Probes run in batches, one sandbox-exec for each runner and ACTIVE_HOOKS value between host-side fixture changes, each probe still its own command under the profile; a probe that does not report its status fails the script."
     },
     {
       "file": "scripts/check-launchers.mjs",
