@@ -40,8 +40,17 @@ import Testing
 
     @Test func labels() {
         #expect(StageParser.label(forStage: "opening") == "Opening OpenCode")
-        #expect(StageParser.label(forStage: "selftest") == "Checking that it works")
+        #expect(StageParser.label(forStage: "selftest") == "Confirming configuration")
         #expect(StageParser.label(forStage: "install-files") == "Install files")
+        #expect(StageParser.label(forStage: "assemble") == "Installing Agent Guard")
+        #expect(StageParser.label(forStage: "assemble", update: true) == "Installing the Agent Guard update")
+    }
+
+    @Test func progressTextCountsTheInstallerStages() {
+        #expect(StageParser.progressText(forStage: "prepare", update: true) == "Getting ready (1 of 6)")
+        #expect(StageParser.progressText(forStage: "assemble", update: true) == "Installing the Agent Guard update (2 of 6)")
+        #expect(StageParser.progressText(forStage: "finish", update: true) == "Finishing up (6 of 6)")
+        #expect(StageParser.progressText(forStage: "install-files", update: true) == "Install files")
     }
 
     @Test func progressFollowsTheInstallerStages() {
