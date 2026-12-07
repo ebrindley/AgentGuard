@@ -357,6 +357,29 @@ for (const response of ["0:stopped", "0:disabled", "1:", "0:starting"]) {
 }
 console.log("ok OpenCode V2 service status: running, inactive and unknown for the incumbent check and readiness wait")
 
+// A server asked to stop (quitting the app, or opencode service stop) ends the
+// launch normally; a crashed one is reported. The client is ended either way.
+const serverEnds = status => `
+  functions -c fake fixture_fake
+  fake() {
+    local -a a=("$@")
+    [[ $a[1] == -D ]] && a=("\${(@)a[3,-1]}")
+    [[ \${a[2]:-} == service ]] && { fixture_fake "$@"; return }
+    [[ \${a[2]:-} == serve ]] && { /bin/sleep 0.3; exit ${status} }
+    exec /bin/sleep 30
+  }
+  alert() { print -ru2 -- "alert: $*"; }
+  ${launch}`
+for (const status of [0, 130, 143]) {
+  result = managed(["0:stopped", "0:http://127.0.0.1:4096"], serverEnds(status))
+  assert.equal(result.status, 0, result.stderr)
+  assert.doesNotMatch(result.stderr, /server stopped/)
+}
+result = managed(["0:stopped", "0:http://127.0.0.1:4096"], serverEnds(1))
+assert.equal(result.status, 1, result.stderr)
+assert.match(result.stderr, /alert: OpenCode V2 server stopped; closing its client/)
+console.log("ok OpenCode V2 quit: a server asked to stop ends the launch normally; a crashed one is reported")
+
 // Launches inside a sandbox Agent Guard did not create (decision D10). Runs
 // outside any sandbox; the outer sandbox is applied here with sandbox-exec.
 const cache = join(userInfo().homedir, "Library/Caches")
