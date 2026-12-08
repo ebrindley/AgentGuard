@@ -594,9 +594,10 @@ The last form lists the three settings; `--json` prints one JSON object. The
 setting is kept in `state/cloud-logins.json` in the engine folder and is read at
 each OpenCode launch, so it applies to the next launch, including Desktop. Grok
 blocks all three folders whatever the setting is. Pi and OMP do not read it; their
-profile denies `~/.config/gcloud`, writes to `~/.aws` and reads of `~/.aws/config` and
-`~/.aws/credentials` only (the SSO token cache stays readable), and leaves `~/.azure`
-unrestricted.
+profile denies reads and writes of `~/.config/gcloud`, all writes to `~/.aws` and
+reads of `~/.aws/config` and `~/.aws/credentials` only (the SSO token cache stays
+readable). It does not deny reads of `~/.azure`; writes there fail because the
+profile grants writes only to the places it lists.
 
 `AGENT_GUARD_AWS_AUTH=allow opencode` still turns AWS on for that launch. For
 Desktop, run
@@ -969,10 +970,13 @@ not qualified. Use an API key for guarded peers when persistent subscription
 refresh is required but unavailable; changing the whole credential directory's
 permissions is not a supported remedy.
 
-Azure CLI token-cache writes are also not automatically granted. Azure API-key
-connections avoid that dependency. Google application-default credentials can
-be read at their ordinary path, but initial `gcloud auth` setup belongs outside
-the guard. A credential under a named denied path remains inaccessible.
+Azure CLI token-cache writes are granted only to an OpenCode session with the
+Azure login on. Azure API-key connections avoid that dependency. Google
+application-default credentials (`~/.config/gcloud/application_default_credentials.json`)
+are readable only in an OpenCode session with the Google Cloud login on; Pi, OMP
+and Grok sessions cannot read them. Initial `gcloud auth` setup belongs outside
+the guard. See [Cloud logins](#cloud-logins) for each harness. A credential
+under a named denied path remains inaccessible.
 
 Inside guarded OpenCode, Pi, OMP and Grok sessions, `codex`, `claude`,
 `cursor-agent`, `grok` and `opencode` use session-only launch wrappers. They

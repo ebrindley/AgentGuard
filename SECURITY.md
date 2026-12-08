@@ -342,8 +342,6 @@ behind linked ancestors. These changes follow the 0.2.0 prerelease.
   plugin uses that file only as a fallback when no snapshot is named. When two
   launches start close together, such a reader can refuse and report against the
   second launch's rules. Seatbelt still enforces each session's own profile.
-  Planned: step 9 of the plan in [docs/DESIGN.md](docs/DESIGN.md#12-plan) moves
-  per-launch state onto the shared engine.
 - **Pi's and OMP's other configuration is writable under ALLOW.** On a Mac with
   Pi's guard, an OpenCode session can write Pi's and OMP's configuration,
   extensions and other folders Pi and OMP load from wherever an ALLOW entry
@@ -438,9 +436,9 @@ Pi and OMP use the adopted project profile and cc-safety-net shell checker.
   commands, not file tools such as `read`, `edit` and `write`, or other tools.
   Seatbelt denies reads of `.env` and `.env.*`, including example, sample and
   template files. This project-wide rule covers reads. Writes follow the normal
-  project and protected-path rules. By default the profile denies reads and
-  writes of `~/.aws`, `~/.config/gcloud` and `~/.azure`. The cloud logins apply
-  only to OpenCode. A file tool can
+  project and protected-path rules. The profile treats `~/.aws`,
+  `~/.config/gcloud` and `~/.azure` differently, and the cloud login switches do
+  not apply to it; see [Cloud logins](#cloud-logins). A file tool can
   still read a secret kept in another name, such as `secrets.json` or a `.pem`
   file in the project.
 - **The checker does not check every Git spelling.** Agent Guard's Git rules and
@@ -456,11 +454,12 @@ Pi and OMP use the adopted project profile and cc-safety-net shell checker.
   cannot write `~/.local/bin`, the launcher refuses a project that contains it,
   and OpenCode sessions cannot write the guard's files there. A route around
   those rules would leave a launcher, profile or wrapper writable before the
-  next launch applies Seatbelt. Planned: step 10d.
+  next launch applies Seatbelt.
 - **OMP's runtime folders were observed on OMP 17.2.10.** The profile's list of
   OMP folders a session may write comes from pi-sandbox-guard's observation of
-  OMP 17.2.10 and was not rechecked against later OMP versions. Planned: rechecked
-  against OMP 18.4.9 for step 10d.
+  OMP 17.2.10 and was not rechecked against later OMP versions. The later check
+  of OMP 19.4.1 covered shell-tool delivery only, not this list
+  ([docs/CHECKER-COMPARISON.md](docs/CHECKER-COMPARISON.md)).
 - **Project config names can arrive inside moved folders.** A
   Pi or OMP session cannot create or change `.opencode`, `opencode.json`,
   `opencode.jsonc`, `tui.json`, `tui.jsonc` or `.cc-safety-net` in its project,
@@ -469,7 +468,7 @@ Pi and OMP use the adopted project profile and cc-safety-net shell checker.
   loads them, including the plugins and MCP commands they name. Links are checked
   only in the project and launch folders, so where one of these names in a
   subfolder is a link, such as `packages/web/opencode.json` to another project
-  file, the target stays writable. Planned: step 10d.
+  file, the target stays writable.
   The same parent-folder move can bring `.pi`, `.omp`,
   `.claude/{extensions,hooks,tools}`, `.codex/{extensions,hooks,tools}` or
   `.gemini/extensions` into the project. Their direct path writes remain denied.
@@ -510,7 +509,8 @@ Pi and OMP use the adopted project profile and cc-safety-net shell checker.
   agents reachable. A third-party agent whose socket is elsewhere, set through
   `IdentityAgent`, is not covered (DESIGN.md decision D15).
 
-pi-sandbox-guard defects kept until step 10d, because the launcher, preamble and
+pi-sandbox-guard defects that stay until fixed in `profiles/pi` (DESIGN.md
+decision D17), because the launcher, preamble and
 extension are reused unchanged apart from the recorded adoption differences (a
 runtime started inside its own session no longer exits with `HOME_CANON:
 parameter not set`; difference 18 removed the `.guard-node` check behind it):
@@ -594,10 +594,19 @@ OpenCode sessions cannot read or write `~/.aws`, `~/.config/gcloud` or `~/.azure
 by default. `agent-guard cloud-login <aws|gcloud|azure> on` turns one of them on
 for every later OpenCode launch (`off` turns it back off; `agent-guard cloud-login`
 lists the three). Only OpenCode reads the setting. Grok blocks all three whatever it says. Pi and OMP
-do not read it either: their profile denies reads and writes of `~/.config/gcloud`, writes to `~/.aws`
-and reads of only `~/.aws/config` and `~/.aws/credentials`, so the AWS SSO token cache stays readable.
-It does not deny `~/.azure`, `~/.pypirc` or `~/.password-store`.
-`AGENT_GUARD_AWS_AUTH=allow` still turns AWS on for a single launch.
+do not read it either, and their profile treats the folders differently:
+
+- `~/.config/gcloud`: reads and writes are denied.
+- `~/.aws`: writes are denied. Reads are denied only for `~/.aws/config` and
+  `~/.aws/credentials`, so the AWS SSO token cache and the rest of the folder
+  stay readable.
+- `~/.azure`: reads are not denied, so Azure's token cache and profile are
+  readable. No rule names it for writes; they fail because the profile grants
+  writes only to the places it lists, and none covers `~/.azure`.
+
+Reads of `~/.pypirc` and `~/.password-store` are not denied either.
+
+For OpenCode, `AGENT_GUARD_AWS_AUTH=allow` still turns AWS on for a single launch.
 
 A login that is on makes the folder readable and write-protects its
 configuration. Only the token caches and logs the tool must write become
