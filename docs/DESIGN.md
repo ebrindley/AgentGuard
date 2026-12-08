@@ -565,7 +565,7 @@ Recovery then deletes the stage folders other than the open transaction's and th
 
 ### Install
 
-One command in Terminal installs the latest release from `github.com/ebrindley/AgentGuard`. Each release has three assets: `install.sh` (the bootstrap, built from `scripts/bootstrap.zsh`), `agent-guard-<version>.tar.gz` and its `.sha256`:
+One command in Terminal installs the latest release from `github.com/ebrindley/AgentGuard`. The Terminal installer uses three release assets: `install.sh` (the bootstrap, built from `scripts/bootstrap.zsh`), `agent-guard-<version>.tar.gz` and its `.sha256`:
 
 ```sh
 /bin/zsh -c "$(/usr/bin/curl -fsSL https://github.com/ebrindley/AgentGuard/releases/latest/download/install.sh)"
@@ -1247,7 +1247,7 @@ From step 10d the Pi plugin uses the behavioral probe (section 5, Plugin core an
 
 ### Analyzer
 
-pi-sandbox-guard's analyzer (`src/guard-core.mjs`, `src/validate-bash-command.sh`) was Pi's checker on the adopted guard. Pi and OMP moved to cc-safety-net at the switch of step 10d (section 5, Command checker; decision D5, difference 17); the analyzer's files, its suites and the checker Node binding were removed in the release after the switch, and update and uninstall clear them from installs that still have them. The input rules of `src/index.mjs` move into the Pi adapter. Its corpus stays as step 7e's characterization fixture, and Pi's release notes list the asks lost and the blocks gained from step 7e's results.
+pi-sandbox-guard's analyzer (`src/guard-core.mjs`, `src/validate-bash-command.sh`) was Pi's checker on the adopted guard. Pi and OMP moved to cc-safety-net at the switch of step 10d (section 5, Command checker; decision D5, difference 17); the analyzer's files, its suites and the checker Node binding were removed in the release after the switch, and update and uninstall clear them from installs that still have them. Its corpus stays as step 7e's characterization fixture, and Pi's release notes list the asks lost and the blocks gained from step 7e's results.
 
 ### Policy at the switch
 
