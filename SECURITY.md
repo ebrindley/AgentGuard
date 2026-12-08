@@ -36,14 +36,13 @@ retain their existing policy.
 ## What Agent Guard is
 
 Agent Guard is a macOS Seatbelt write-containment boundary for terminal coding
-agents. Release 2026.11.19.2 guards OpenCode, Pi, Oh My Pi (OMP) and Grok. Each harness, and
+agents. Release 2026.12.7.2 guards OpenCode, Pi, Oh My Pi (OMP) and Grok. Each harness, and
 every process it starts, runs under `/usr/bin/sandbox-exec`. OpenCode, Pi and OMP
 check shell commands with cc-safety-net. Pi and OMP use the project-based
 profile and launcher adopted from pi-sandbox-guard (design decision D17).
-In that release, Grok sessions run no command checker. The current launcher
-requests a process-local shell hook for Grok 1.0.97 local agent stdio and warns
-that the host has not confirmed loading. Other Grok sessions have no Agent Guard
-shell hook.
+For supported local `grok agent stdio` sessions on Grok 1.0.97, the launcher
+requests a process-local shell hook and warns that the host has not confirmed
+loading. Other Grok sessions run without Agent Guard's shell checker.
 Statements about Pi below apply to OMP too unless they name one runtime.
 
 The trust assumptions behind the boundaries described here, the damage classes
@@ -52,7 +51,7 @@ they address and the layer that covers each are in
 
 ### OpenCode
 
-Stable 2026.11.19.2 supports OpenCode 1.18.33 and newer V1 releases, plus
+Stable 2026.12.7.2 supports OpenCode 1.18.33 and newer V1 releases, plus
 OpenCode 2.0.32 and 2.1.1. The 2.1.1 qualification covers macOS 26.7.1 arm64
 with isolated application and service data. First-launch onboarding and
 production-account upgrades remain unqualified. The native V2 fixtures also pass

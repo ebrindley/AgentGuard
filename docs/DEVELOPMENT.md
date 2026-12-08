@@ -307,7 +307,9 @@ checkout's tags; fetch tags first. `agent-guard update` offers only a higher
 version, so a version dated ahead of the calendar hides the dated versions before
 it. `2026.11.14` to `2026.11.19` were published on 2026-11-13 and withdrawn; a
 release on one of those dates takes a counter of at least 1, which the script
-applies.
+applies. Before building a stable release, check the release named in the
+[user guide](USAGE.md), [skills guide](SKILLS.md) and [security policy](../SECURITY.md)
+against the release commit, and update any affected claims.
 
 ```sh
 scripts/release.sh [--dev] [--out DIR] 0.2.0
