@@ -182,6 +182,7 @@ are documented in [operations](docs/OPERATIONS.md#commands).
 - [Security policy](SECURITY.md): full boundaries, limitations and private reporting.
 - [Threat model](docs/THREAT-MODEL.md): trust assumptions and the damage classes the guard addresses.
 - [Design](docs/DESIGN.md): architecture and planned changes.
+- [OpenCode integration proposals (October 2026)](docs/OPENCODE-INTEGRATION.md): upstream contract proposals, not current behavior.
 
 Issues are welcome; external pull requests are not accepted. See
 [CONTRIBUTING.md](CONTRIBUTING.md) for bug reports. Report vulnerabilities

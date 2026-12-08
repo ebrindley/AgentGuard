@@ -204,7 +204,8 @@ The switch adds one health probe at load to Pi and OMP and no checker path: the
 extension forwards shell commands only, as the analyzer checked them. It
 adds no switch, rule family or dependency (cc-safety-net was already bundled) and no
 required check; the hosted required check remains one with eight file slices. It
-ends Pi's confirmations and removes the analyzer from the extension's path, with
-its files still in the release. The per-launch session copy replaces no control. The
-earlier runtime fixes keep their one directory-node lock grant (0 to 1) and their
+ends Pi's confirmations and removes the analyzer from the extension's path. In
+2026.11.02, the release of the switch, the analyzer's files still shipped;
+2026.11.02.1 removed them from the archive. The per-launch session copy
+replaces no control. The earlier runtime fixes keep their one directory-node lock grant (0 to 1) and their
 two recursive permission-change patterns (2 to 2).
