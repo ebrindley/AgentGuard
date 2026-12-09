@@ -36,7 +36,7 @@ retain their existing policy.
 ## What Agent Guard is
 
 Agent Guard is a macOS Seatbelt write-containment boundary for terminal coding
-agents. Release 2026.12.7.2 guards OpenCode, Pi, Oh My Pi (OMP) and Grok. Each harness, and
+agents. Release 2026.12.9 guards OpenCode, Pi, Oh My Pi (OMP) and Grok. Each harness, and
 every process it starts, runs under `/usr/bin/sandbox-exec`. OpenCode, Pi and OMP
 check shell commands with cc-safety-net. Pi and OMP use the project-based
 profile and launcher adopted from pi-sandbox-guard (design decision D17).
@@ -51,7 +51,7 @@ they address and the layer that covers each are in
 
 ### OpenCode
 
-Stable 2026.12.7.2 supports OpenCode 1.18.33 and newer V1 releases, plus
+Stable 2026.12.9 supports OpenCode 1.18.33 and newer V1 releases, plus
 OpenCode 2.0.32 and 2.1.1. The 2.1.1 qualification covers macOS 26.7.1 arm64
 with isolated application and service data. First-launch onboarding and
 production-account upgrades remain unqualified. The native V2 fixtures also pass
