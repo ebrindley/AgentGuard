@@ -753,7 +753,7 @@ for id in $cloud_ids; do
   cloud_via=
   [[ $id == aws && ${AGENT_GUARD_AWS_AUTH:-} == allow ]] && cloud_via=" (AGENT_GUARD_AWS_AUTH=allow)"
   [[ -z ${cloud_env[$id]:-} ]] || export $cloud_env[$id]
-  note "$cloud_label[$id] login is on$cloud_via: credentials readable, token caches and logs writable, configuration locked"
+  record "$cloud_label[$id] login is on$cloud_via: credentials readable, token caches and logs writable, configuration locked"
 done
 for p in $credential_paths; do credential_targets+=("$p" "${p:A}"); done
 for q in $credential_targets; do
