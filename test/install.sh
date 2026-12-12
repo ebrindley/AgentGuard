@@ -247,10 +247,16 @@ rc=$?
 point= ag doctor
 rc=$?
 (( rc == 0 )) && pass 'the doctor accepts the native app' || { fail "doctor (exit $rc)"; show }
+/bin/mkdir -p "$home/SystemApplications"
+system_fixture="$home/SystemApplications/Agent Guard.app"
+/bin/mv "$app" "$system_fixture" || { fail 'move native app into the system fixture'; finish }
 point= boot v0.0.2
 rc=$?
-(( rc == 0 )) && [[ $(native_tree) == "$native" ]] && ! /usr/bin/grep -q '^agent-guard-stage:' "$out" &&
-  pass 'without the variable the installer prints no stage lines, and still leaves the native app as it was' || { fail "rerun over a native app (exit $rc)"; show }
+(( rc == 0 )) && [[ ! -e $app && $(/usr/bin/jq -r .app_inputs "$state/stamp.json") == native ]] &&
+  ! /usr/bin/grep -q '^agent-guard-stage:' "$out" &&
+  pass 'a system installation suppresses the applet without app mode' || { fail "rerun over a system app (exit $rc)"; show }
+/bin/mv "$system_fixture" "$app" && [[ $(native_tree) == "$native" ]] &&
+  pass 'the system app is unchanged' || fail 'system app was changed'
 /bin/rm -rf "$app"
 point= boot v0.0.2 --native-app
 rc=$?

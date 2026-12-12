@@ -1,0 +1,10 @@
+{
+  "step": 15,
+  "reason": "Keep the system copy of Agent Guard write-protected when the Guard List allows /Applications.",
+  "inserts": [
+    {
+      "before": "  (subpath (h \"/Applications/Agent Guard.app\"))\n",
+      "insert": "  (subpath \"/Applications/Agent Guard.app\")\n"
+    }
+  ]
+}
