@@ -306,6 +306,12 @@ each in-scope invariant it covered to what remains.
 
 ## 6. Established platform behaviour
 
+The OpenCode and Grok base profile protects two Agent Guard app locations,
+up from one. Write grants are unchanged. On macOS 26 the [system app probe](https://github.com/ebrindley/AgentGuard/actions/runs/48929199647)
+with an ALLOW for the parent folder wrote inside the stand-in system bundle
+and beside it. The fixed write denial now includes `/Applications/Agent Guard.app`
+alongside `~/Applications/Agent Guard.app` (classes 3 and 5).
+
 Observations from probes under `sandbox-exec`, recorded so they are not
 re-derived. All on macOS 26 (Darwin 25.6) arm64, case-insensitive APFS, 2026-10.
 

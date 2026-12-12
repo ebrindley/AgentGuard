@@ -114,6 +114,17 @@ try {
       assert.match(result.stderr, /Operation not permitted/, p);
     }
     console.log('ok   Guard List symlink/.. paths and missing targets match Seatbelt access');
+    // Redirect the system Applications folder in the rendered profile, never the live bundle.
+    const applications = join(run, 'Applications');
+    const bundle = join(applications, 'Agent Guard.app/Contents');
+    mkdirSync(bundle, { recursive: true });
+    writeFileSync(list, 'ALLOW\n/Applications\n');
+    sandbox[sandbox.length - 1] = exec([...adapter.launcher(engine), 'profile'], options)
+      .replaceAll('(subpath "/Applications', `(subpath "${applications}`);
+    assert.equal(write(join(applications, 'sibling')).status, 0, 'Applications grant');
+    const appWrite = write(join(bundle, 'probe'));
+    assert.notEqual(appWrite.status, 0, 'system Agent Guard bundle writable under ALLOW /Applications');
+    assert.match(appWrite.stderr, /Operation not permitted/);
     for (const section of ['ALLOW', 'READ ONLY', 'DENY']) {
       writeFileSync(list, `ALLOW\n${home}/Projects\n${section}\n${home}/Projects/tab\tpath\n`);
       const [command, ...args] = adapter.launcher(engine);
