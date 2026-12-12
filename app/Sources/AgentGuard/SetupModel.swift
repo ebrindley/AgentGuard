@@ -189,10 +189,11 @@ final class SetupModel {
     // MARK: Step 4
 
     func install() async {
-        guard let bundled, let folder = selectedFolder else {
+        guard let bundled, let selectedFolder else {
             state = .failed("This copy of Agent Guard has no installer. Download it again.")
             return
         }
+        let folder = ProjectsFolder.setupPath(selectedFolder)
         state = .installing
         progress = StageProgress()
         stageText = StageParser.label(forStage: "prepare")

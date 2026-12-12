@@ -127,6 +127,21 @@ public struct EngineClient: Sendable {
 
     public func list() async throws -> ListResult { try await json(ListResult.self, ["list"]) }
 
+    /// A row edit must identify a single rule. The CLI edits by path across
+    /// sections, and the displayed path folds ".." before following links.
+    package func edit(_ entry: ListEntry, movingTo section: ListSection?) async throws {
+        let current = try await list()
+        let matches = current.entries.filter { $0.path == entry.path }
+        let spelling = entry.text.trimmingCharacters(in: .whitespaces.union(CharacterSet(charactersIn: "\"'")))
+            .replacingOccurrences(of: "\\", with: "")
+        guard matches == [entry], !spelling.split(separator: "/").contains("..") else {
+            throw EngineError.failed(code: "ambiguous-entry", message:
+                "This edit could affect a different rule. Edit the line directly in \(PathDisplay.abbreviated(current.path)).")
+        }
+        if let section { try await add(section, path: entry.path) }
+        else { try await remove(path: entry.path) }
+    }
+
     /// Adds `path` to `section`, or moves it there from another section.
     @discardableResult
     public func add(_ section: ListSection, path: String) async throws -> ListChange {

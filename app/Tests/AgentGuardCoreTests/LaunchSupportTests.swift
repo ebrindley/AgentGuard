@@ -202,6 +202,20 @@ private func record(_ d: inout LauncherDiagnostics, _ line: String) { d.record(l
         #expect(ProjectsFolder.isAllowed("/Users/me/Developer/", in: list(project: false, [(.allow, dev)])))
     }
 
+    @Test func narrowingRemovesTheGrantForASymlinkedSetupFolder() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.resolvingSymlinksInPath().appending(path: UUID().uuidString)
+        let real = root.appending(path: "Work")
+        let link = root.appending(path: "Projects")
+        try fm.createDirectory(at: real, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        try fm.createSymbolicLink(at: link, withDestinationURL: real)
+        let installed = list(project: false, [(.allow, real.path)])
+        let folder = ProjectsFolder.setupPath(link.path)
+        #expect(ProjectsFolder.scope(of: installed, folder: folder) == .everything)
+        #expect(ProjectsFolder.planScope(.onlyOpened, folder: folder, list: installed).steps == [.remove(real.path), .project(true)])
+    }
+
     @Test func theFolderIsRememberedOrRecoveredFromTheOnlyAllowEntry() {
         let one = list(project: false, [(.allow, dev), (.deny, "/Users/me/.ssh")])
         #expect(ProjectsFolder.recover(remembered: "/x", list: one) == "/x")

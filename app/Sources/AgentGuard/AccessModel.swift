@@ -75,11 +75,11 @@ final class AccessModel {
 
     func move(_ entry: ListEntry, to section: ListSection) async {
         guard entry.section != section else { return }
-        await perform { _ = try await self.engine.add(section, path: entry.path) }
+        await perform { try await self.engine.edit(entry, movingTo: section) }
     }
 
     func remove(_ entry: ListEntry) async {
-        await perform { _ = try await self.engine.remove(path: entry.path) }
+        await perform { try await self.engine.edit(entry, movingTo: nil) }
     }
 
     func add(_ urls: [URL], as section: ListSection) async {
