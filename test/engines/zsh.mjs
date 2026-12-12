@@ -18,7 +18,7 @@ export function stage(source, dest, home) {
   assert.equal(copy.status, 0, copy.stderr);
   fixtureHome(join(dest, 'engine/launch'), home);
   fixtureAccount(join(dest, 'engine/account.zsh'), home);
-  replaceOnce(join(dest, 'installer/lib.zsh'), seams.pgrep, pgrep);
+  isolateInstaller(dest);
   piSeams(dest, home);
 }
 
@@ -119,6 +119,7 @@ const seams = {
   appBundleId: 'app_bundle_id=ai.opencode.desktop',
   bootTime: 'boot_time() {',
   pgrep: 'local pgrep=/usr/bin/pgrep',
+  systemApp: 'system_app="/Applications/Agent Guard.app"',
   piSearch: 'pi_roots=(/opt/homebrew /usr/local) pi_path=$PATH',
   dscl: 'typeset -r DSCL_BIN="/usr/bin/dscl"',
   piPath: 'PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"',
@@ -144,6 +145,12 @@ const pgrep = 'local pgrep=ag_test_pgrep; ag_test_pgrep() { [[ ${AG_TEST_PGREP:-
 // system folders, so the launcher never finds a Pi or OMP of the test Mac.
 const piSearch = 'pi_roots=(${=AG_TEST_PI_ROOTS:-}) pi_path=${AG_TEST_PI_PATH:-}';
 const piPath = 'PATH="/usr/bin:/bin:/usr/sbin:/sbin"';
+
+function isolateInstaller(tree) {
+  const file = join(tree, 'installer/lib.zsh');
+  replaceOnce(file, seams.pgrep, pgrep);
+  replaceOnce(file, seams.systemApp, 'system_app="$home/SystemApplications/Agent Guard.app"');
+}
 
 function replaceOnce(file, from, to) {
   const text = readFileSync(file, 'utf8');
@@ -189,7 +196,7 @@ export function release(source, out, { home, tag, version, url }) {
   const tree = join(unpacked, name);
   replaceOnce(join(tree, 'installer/lib.zsh'), seams.testPoint, testPoint);
   replaceOnce(join(tree, 'installer/lib.zsh'), seams.bootTime, bootTime);
-  replaceOnce(join(tree, 'installer/lib.zsh'), seams.pgrep, pgrep);
+  isolateInstaller(tree);
   fixtureHome(join(tree, 'engine/launch'), home);
   fixtureAccount(join(tree, 'engine/account.zsh'), home);
   replaceOnce(join(tree, 'engine/agent-guard'), seams.downloadBase, `local repo=${quote(url)}; local -a curl_proto=()`);
