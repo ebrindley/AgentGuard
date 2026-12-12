@@ -192,6 +192,11 @@ public struct ProjectsOutcome: Sendable, Equatable {
 }
 
 public enum ProjectsFolder {
+    /// The installer writes the resolved --projects path to ALLOW.
+    package static func setupPath(_ folder: String) -> String {
+        URL(fileURLWithPath: folder).resolvingSymlinksInPath().path
+    }
+
     /// Without a trailing slash or `.` and `..` parts.
     public static func normalized(_ path: String) -> String {
         URL(fileURLWithPath: path).standardizedFileURL.path
