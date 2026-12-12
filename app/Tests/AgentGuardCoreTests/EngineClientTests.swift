@@ -42,6 +42,26 @@ struct FakeEngine {
         #expect(fake.calls == ["list"])
     }
 
+    @Test func rowEditsPreserveOtherRulesAndUnresolvedSpellings() async throws {
+        let fake = try FakeEngine()
+        defer { fake.remove() }
+        let client = EngineClient(paths: fake.paths)
+        let allow = ListEntry(section: .allow, text: "~/private", path: "/home/private", exists: true)
+        let deny = ListEntry(section: .deny, text: "~/private", path: allow.path, exists: true)
+        let linked = ListEntry(section: .deny, text: "\"~/link/../private\"", path: allow.path, exists: true)
+        for rows in [[allow, deny], [linked, deny], [linked], [deny]] {
+            let list = ListResult(ok: true, path: "/list", project: false, entries: rows, overrides: [])
+            try fake.respond("list", String(decoding: JSONEncoder().encode(list), as: UTF8.self))
+            let selected = rows == [deny] ? allow : rows[0]
+            await #expect(throws: EngineError.self) { try await client.edit(selected, movingTo: nil) }
+            await #expect(throws: EngineError.self) { try await client.edit(selected, movingTo: .readonly) }
+        }
+        #expect(fake.calls == Array(repeating: "list", count: 8))
+        try fake.respond("list_remove_/home/private", #"{"ok":true,"changed":true}"#)
+        try await client.edit(deny, movingTo: nil)
+        #expect(fake.calls.last == "list remove /home/private")
+    }
+
     @Test func mutatingCommandsPassTheirArguments() async throws {
         let fake = try FakeEngine()
         defer { fake.remove() }

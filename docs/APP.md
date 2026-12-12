@@ -94,7 +94,9 @@ lines go first; the latest error and the `opening` stage are always kept).
 Access lists `agent-guard list --json`: one row per entry with a Can change /
 Read only / Blocked menu, a remove button, and warnings for entries the engine
 reports as refused, missing or overridden by a DENY entry. "+" and drag and drop
-from Finder add files and folders. The Projects choice works on the projects
+from Finder add files and folders. If several rows share a path, the line uses
+`..`, or the row has changed on disk, Access leaves the list alone. Edit that
+line in `~/Agent Guard/Guard List.txt` directly. The Projects choice works on the projects
 folder Setup added (remembered in preferences; with none remembered, the one ALLOW
 entry the list has, else the app asks). "Only the project I open" runs
 `list remove <projects folder>` then `list project on`. "Everything in my projects
