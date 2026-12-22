@@ -255,6 +255,11 @@ function normalizedCommand(command) {
   return command
 }
 
+// A system .zshenv that sets ZDOTDIR replaces the one peerShell passes.
+const SYSTEM_ZDOTDIR = (() => {
+  try { return /\bZDOTDIR\b/.test(readFileSync("/etc/zshenv", "utf8")) } catch (error) { return error.code !== "ENOENT" }
+})()
+
 function patchPaths(text) {
   if (typeof text !== "string") return []
   return [...text.matchAll(/^\*\*\* (?:Add File|Update File|Delete File|Move to):(.*)$/gm)].map(m => m[1].trim())
@@ -364,9 +369,31 @@ async function guard(input) {
   const fixedMessage = (shown, reason) =>
     `Agent Guard: ${shown} is blocked by a fixed Agent Guard protection (${reason}). It cannot be changed from the Guard List; see "Configure OpenCode" in USAGE.md and SECURITY.md in the Agent Guard documentation.`
   // Shell startup files can prepend native CLIs ahead of the session wrappers.
+  const peers = RELEASE && existsSync(join(RELEASE, "peers")) ? join(RELEASE, "peers") : null
+  const peerCommand = command => `export PATH=${shellQuote(peers)}:$PATH\n${command}`
+  // A guarded session, or a peer of another guarded session, which keeps that
+  // session's wrappers first.
+  const peerSession = guarded || outer && !!process.env.AGENT_GUARD_PEER_PATH
   const peerPath = args => {
-    if (typeof args.command !== "string" || !RELEASE || !existsSync(join(RELEASE, "peers"))) return
-    args.command = `export PATH=${shellQuote(join(RELEASE, "peers"))}:$PATH\n${args.command}`
+    if (!input.peerShell && peers && typeof args.command === "string") args.command = peerCommand(args.command)
+  }
+  // OpenCode 2 calls this before it starts a shell (v2.js). The host shows that
+  // command in its notices, shell list and copied commands, so the wrappers go
+  // first through the environment. The command changes only when a startup file
+  // could undo that.
+  const peerShell = event => {
+    // A remote environment has no PATH here, and no wrappers.
+    if (!peerSession || !peers || typeof event.env?.PATH !== "string") return
+    const { env } = event
+    env.PATH = `${peers}:${env.PATH}`
+    // OpenCode starts zsh and bash with -c, neither login nor interactive: zsh
+    // reads .zshenv and bash reads BASH_ENV.
+    const zsh = basename(event.shell) === "zsh"
+    const startup = join(peers, "startup")
+    if (zsh && !SYSTEM_ZDOTDIR && existsSync(join(startup, ".zshenv"))) {
+      env.AGENT_GUARD_ZDOTDIR = env.ZDOTDIR
+      env.ZDOTDIR = startup
+    } else if (zsh || env.BASH_ENV) event.command = peerCommand(event.command)
   }
   const target = (raw, tool) => {
     if (typeof raw !== "string" || !raw || raw.includes("\0"))
@@ -450,11 +477,9 @@ async function guard(input) {
       if (!bypass && !SAFE_UNGUARDED.has(tool))
         refuse(tool, "Agent Guard protects this computer from agent mistakes. OpenCode was started without it, so tools are disabled. Restart OpenCode through Agent Guard to use it with protection: quit it and open Agent Guard, or run opencode from a new terminal. If a new terminal still starts OpenCode without Agent Guard, run agent-guard doctor.", "tool-hook", "unguarded", "launch-guarded")
       if (tool !== "bash") return
-      // A peer of another guarded session keeps that session's peer wrappers first.
-      const peer = outer && !!process.env.AGENT_GUARD_PEER_PATH && typeof args.command === "string"
-      if (peer) args.command = normalizedCommand(args.command)
+      if (peerSession && typeof args.command === "string") args.command = normalizedCommand(args.command)
       await net?.["tool.execute.before"]?.(info, output)
-      if (peer) peerPath(args)
+      if (peerSession) peerPath(args)
       return
     }
     if (DELEGATE === false) refuse(tool, "Agent Guard was updated. Quit, then open Agent Guard again for the app, or run opencode again in a terminal.", "tool-hook", "launcher-release-unavailable", "relaunch")
@@ -549,6 +574,7 @@ async function guard(input) {
     tool: { ...(net?.tool ?? {}), agent_guard_status: status, ...(state === "active" ? { agent_guard_permissions: permissionTool(input) } : {}) },
     "tool.execute.before": before,
     "tool.execute.after": after,
+    ...(input.peerShell ? { "shell.create.before": peerShell } : {}),
   }
 }
 
