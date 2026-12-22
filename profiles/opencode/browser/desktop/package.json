@@ -1,0 +1,9 @@
+{
+  "name": "agent-guard-browser",
+  "version": "2.0.0",
+  "type": "module",
+  "exports": {
+    ".": "./index.js",
+    "./gui-experimental": "./gui/plugin.toml"
+  }
+}
