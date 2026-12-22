@@ -9,16 +9,19 @@ opencode_browser_cli_requested() {
   (( opencode_browser_needed ))
 }
 
-# Sets window_params, the profile parameters the app's window starts with. From
-# 2.6 the window's program checks what it opens, so it may open links itself
-# (docs/THREAT-MODEL.md section 9). Older windows run plugin code in that program,
-# and a program that a session can change may not be OpenCode's.
+# APP PROGRAM: sets window_params, the profile parameters the app's window starts
+# with. From 2.6 the window's program checks what it opens, so it may open links
+# itself (docs/THREAT-MODEL.md section 9). Older windows run plugin code in that
+# program, and one that a session can change or replace may not be OpenCode's.
 opencode_window() {
-  local window=${1:A} rc=0
+  local window=${2:A} part=${2:A} rc=0
+  local -a parts
   window_params=(-D GUI=1)
-  ! older "${opencode_version:-}" 2.6 || return 0
-  $sandbox -D GUI=1 /bin/test -w "$window" || rc=$?
-  if (( rc != 1 )); then
+  opencode_desktop_version "$1" || return 0
+  [[ ${REPLY%%-*} == <->.<->(.<->)# ]] && ! older "${REPLY%%-*}" 2.6 || return 0
+  while [[ $part != / ]]; do parts+=("$part"); part=${part:h}; done
+  $sandbox -D GUI=1 /bin/zsh -fc 'for part; do [[ ! -w $part ]] || exit 0; done; exit 3' zsh $parts || rc=$?
+  if (( rc != 3 )); then
     note "links stay blocked in the OpenCode window: the Guard List lets sessions change $window"
     return 0
   fi

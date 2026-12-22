@@ -126,12 +126,13 @@ The programs it starts, OpenCode's server and the commands agents run may not. T
 exception relies on OpenCode's checks of what the window opens: web and mail
 addresses, and, for a window plugin the operator approved with permission to
 change workspace files, a workspace file that is not an app, marked executable or
-one of the script types OpenCode lists. The launcher withholds the exception when
-a session can write the window's program. A guarded caller can ask the helper to open a supported
-HTTPS authentication page in the default HTTPS application selected before
-confinement. It cannot supply a program, arguments, a file URL or a custom
-scheme. Helper code and its socket directory are inside the write-protected
-engine. The protocol is bounded and authorization URLs are not logged.
+one of the script types OpenCode lists. The launcher withholds the exception
+when a session can change or replace the window's program. A guarded caller can
+ask the helper to open a supported HTTPS authentication page in the default
+HTTPS application selected before confinement. It cannot supply a program,
+arguments, a file URL or a custom scheme. Helper code and its socket directory
+are inside the write-protected engine. The protocol is bounded and authorization
+URLs are not logged.
 This is an initial-navigation boundary, not a browser sandbox: redirects and
 consent remain with the browser and operator. Every confined caller can request
 an allowed URL; the request is not proof of a human click. Claude's login process

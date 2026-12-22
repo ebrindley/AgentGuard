@@ -349,12 +349,13 @@ OpenCode's code come from reading its bundle, not from running it.
   download from opencode.ai.
 - From OpenCode 2.6, links and sign-in pages open in your browser from
   OpenCode's own window, so connect providers and MCP servers as you would
-  without Agent Guard. Before 2.6 its **Open browser** buttons do nothing. Use
-  the [commands Agent Guard adds](#browser-handoff). For a sign-in they do not
-  cover, use `opencode auth login` or `/connect` in a
-  guarded terminal to obtain the URL, then complete authorization in your
-  browser. Device-code methods show a copyable code; the terminal also shows
-  the verification URL. API-key methods need no browser handoff.
+  without Agent Guard. Before 2.6 its **Open browser** buttons do nothing. In
+  versions 2.0 to 2.5 use the [commands Agent Guard adds](#browser-handoff). In
+  version 1, or for a sign-in they do not cover, use `opencode auth login` or
+  `/connect` in a guarded terminal to obtain the URL, then complete
+  authorization in your browser. Device-code methods show a copyable code; the
+  terminal also shows the verification URL. API-key methods need no browser
+  handoff.
   Quit and reopen OpenCode through Agent Guard after connecting in another
   process if Desktop still shows the provider as disconnected. A local fixture
   checks callback, refresh and backend-restart behavior; live provider login
@@ -386,12 +387,12 @@ types there.
 To connect Claude Agent, run `claude auth login` in OpenCode's terminal, as its
 Connect screen says, or in any terminal outside Agent Guard.
 
-Terminal sessions and versions of the desktop app before 2.6 open supported
+Terminal sessions and versions 2.0 to 2.5 of the desktop app open supported
 sign-in URLs through a small launcher-owned helper. They still cannot call Launch
 Services directly. The helper selects the default HTTPS application at launch;
 requests cannot select another application, pass launch arguments, or open files.
 
-In OpenCode Desktop before 2.6, open the command palette and choose **Connect
+In OpenCode Desktop 2.0 to 2.5, open the command palette and choose **Connect
 ChatGPT in browser**, **Connect OpenCode in browser**, or **Sign in to Claude
 Code in browser**. Agent Guard adds these commands with a plugin. ChatGPT and
 OpenCode Console use their existing backend authentication APIs. The command shows

@@ -995,13 +995,14 @@ int main(int argc, char **argv) {
 `)
         execFileSync("/usr/bin/cc", ["-o", links, `${links}.c`])
         const openers = (version, list = original) => {
-          install({ script: readFileSync(links), cli: `#!/bin/sh
+          install({ version, script: readFileSync(links), cli: `#!/bin/sh
 case "$*" in
   *"service status"*) [ -e ${quote(up)} ] && echo http://127.0.0.1:9 || echo stopped ;;
   *serve*) ( exec -a server "\${0%/*/*}/MacOS/AgFakeApp" ); : > ${quote(up)}; exec /bin/sleep 30 ;;
-  *) echo ${version} ;;
+  *) echo 2.6.7 ;;
 esac
 ` })
+          chmodSync(join(app, "Contents/MacOS/AgFakeApp"), 0o555)
           arrange("Later")
           for (const f of [asked, up]) rmSync(f, { force: true })
           writeFileSync(guardList, list)
@@ -1014,12 +1015,12 @@ esac
           return readFileSync(asked, "utf8").trimEnd().split("\n")
         }
         const blocked = ["server denied", "window denied", "child denied"]
-        assert.deepEqual(openers("2.6.7"), ["server denied", "window allowed", "child denied"])
-        assert.deepEqual(openers("2.5.9"), blocked)
+        for (const version of ["2.6.0", "2.10.1"]) assert.deepEqual(openers(version), ["server denied", "window allowed", "child denied"], version)
+        for (const version of ["2.5.9", "2.5-beta.1", "2.x"]) assert.deepEqual(openers(version), blocked, version)
         assert.doesNotMatch(readFileSync(log, "utf8"), /links stay blocked/)
-        assert.deepEqual(openers("2.6.7", `ALLOW\n${dirname(app)}\n`), blocked)
+        assert.deepEqual(openers("2.6.0", `ALLOW\n${dirname(app)}\n`), blocked)
         assert.match(readFileSync(log, "utf8"), /^links stay blocked in the OpenCode window: the Guard List lets sessions change /m)
-        console.log("ok only the OpenCode window's own program may open links, from OpenCode 2.6 and while sessions cannot change it")
+        console.log("ok only the OpenCode window's own program may open links, from OpenCode 2.6 and while sessions cannot change or replace it")
 
         // A check that fails leaves the app as it was and ends the launch.
         before = install(); publish("2.4.0", {}, { sha256: "0".repeat(64) })

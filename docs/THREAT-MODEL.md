@@ -436,9 +436,10 @@ page requested by agent-controlled code.
 work as they do without Agent Guard. This relaxes a deny that serves class 4,
 because what Launch Services opens runs outside the profile. Repository fact: the
 launcher names that program (`WINDOW`) only for the window it starts, only from
-version 2.6 and only when a session cannot write it. `process-path` matches the
-running program, so a program the window starts loses the exception, and the
-server and the commands agents run never have it (`test/opencode-runtime.mjs`).
+version 2.6 of the app and only when a session cannot change or replace it.
+`process-path` matches the running program, so a program the window starts loses
+the exception, and the server and the commands agents run never have it
+(`test/opencode-runtime.mjs`).
 Observed in the 2.6.7 release: the program is signed with the hardened runtime and
 without the entitlements that allow injected or unsigned libraries. Read in the
 2.6.7 source: links are limited to `http`, `https` and `mailto` addresses, checked

@@ -1060,7 +1060,7 @@ case $mode in
       opencode_major "$cli"
       if [[ $REPLY == 2 ]]; then managed=1 managed_cli=$cli; fi
     fi
-    opencode_window "$app/Contents/MacOS/$main"
+    opencode_window "$app" "$app/Contents/MacOS/$main"
     set -- $window_params "${opencode_host_env[@]}" "$app/Contents/MacOS/$main" $gui_args "$@"
     ;;
   (profile)
