@@ -206,8 +206,8 @@ build needs a clean checkout; `--identity NAME` signs with that identity instead
 of ad hoc. The script runs `scripts/release.sh` for the engine payload, builds the
 Swift package in `app/` (universal when the toolchain can), assembles
 `Contents/MacOS/AgentGuard`, the Info.plist (bundle ID, version, `AGNativeApp`,
-`AGTeamIdentifier`, the applet's privacy usage strings and the same text for the
-Desktop, Documents and Downloads folders, a folder document type for Dock drops)
+`AGTeamIdentifier`, the applet's privacy usage strings, three more for the Desktop,
+Documents and Downloads folders, a folder document type for Dock drops)
 and `Contents/Resources/engine/` (`install.sh`, `agent-guard-<V>.tar.gz`, its
 checksum and `detect.zsh`), runs `scripts/compile-icon.zsh` when it exists, signs
 with the hardened runtime and `profiles/opencode/assets/AgentGuard.entitlements`,
