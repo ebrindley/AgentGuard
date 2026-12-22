@@ -256,15 +256,18 @@ extension AppController {
 
     private func handleStage(_ id: String) {
         switch id {
-        case "opencode-found":
+        case "opencode-found", "opencode-update-check":
             launch.complete(through: 1)
             launch.activate(2)
-        case "opencode-update-check":
+        case "opencode-update-install":
+            launch.setDetail(2, "Installing the OpenCode update")
+        case "opencode-update-skipped":
+            launch.setDetail(2, "The update could not be downloaded. Opening OpenCode anyway.")
             launch.complete(through: 2)
             launch.activate(3)
-        case "opencode-update-install":
-            launch.setDetail(3, "Installing the OpenCode update")
         case "opening":
+            // A skipped update has completed the row already, and its note stays.
+            if launch.rows[2].state != .done { launch.setDetail(2, nil) }
             launch.complete(through: 2)
             launch.activate(3)
         default:

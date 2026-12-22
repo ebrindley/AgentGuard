@@ -41,8 +41,8 @@ app or the older AppleScript applet, `opencode-gui` is what it runs. The native
 app sets `AGENT_GUARD_APP=1` (and `AGENT_GUARD_APP_AUTO_UPDATE=1` with automatic
 updates on). Then the launcher shows no dialog, prints `agent-guard-stage: <id>`
 lines on standard output (`opencode-found`, `opencode-update-check`,
-`opencode-update-install` when it installs an update, `opening`), and ends a
-failure with `agent-guard-error: <code>: <message>` as the last line on standard
+`opencode-update-install` when it installs an update, `opencode-update-skipped`
+when that update cannot be downloaded, `opening`), and ends a failure with `agent-guard-error: <code>: <message>` as the last line on standard
 error, with the code `opencode-running`, `opencode-missing`, `update-failed`,
 `project-off` or `other`. The installer prints its own stages (`prepare`,
 `assemble`, `selftest`, `switch`, `verify`, `finish`) the same way, and never
@@ -281,7 +281,9 @@ still turns the offer off.
 Update runs outside the guard, with a progress window, and writes its output to
 `~/Agent Guard/last-opencode-update.log`. Agent Guard downloads the macOS build
 for the app's architecture from opencode.ai over HTTPS into a hidden folder
-inside the folder that holds `OpenCode.app`. It checks the download against the
+inside the folder that holds `OpenCode.app`. A connection that breaks is resumed
+where it stopped, up to eight attempts in ten minutes, and the log has a line for
+each break. It checks the download against the
 SHA-256 the update service gave, unpacks it and checks the new app before it
 replaces anything: the bundle ID and executable name match the installed app,
 the version is the offered one, the signature satisfies the installed app's
@@ -290,7 +292,10 @@ it. It then swaps the new app in for the old one and removes the hidden folder.
 OpenCode starts from the new app, under the guard. If any step fails, the
 installed app is left as it was, the launch stops with a message that names the
 log, and the log holds a one-line reason. Choose Later to open the installed
-app meanwhile.
+app meanwhile. The native app has no Later button, so there a download that
+cannot be finished opens the installed app, says so in the launch window and is
+tried again next time. A download that arrives and fails a check still stops the
+launch; turn off automatic updates in the app to open OpenCode without it.
 
 The offer covers an `OpenCode.app` at a stable version `N.N.N` that is a real
 folder (not a link), in a folder you can write (`~/Applications`, or
