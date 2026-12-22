@@ -244,7 +244,8 @@ with `https://opencode.ai/` and a SHA-256 are used, and the archive, which
 before the replacement: the SHA-256, the bundle ID, executable name and version,
 the signature against the installed bundle's designated requirement and Team
 ID, and the Gatekeeper assessment; each failure leaves the installed app as it
-was. What the checks do not cover: the SHA-256 comes from the same service as
+was. Whoever controls the network can keep the installed version in use by
+breaking the download, as by blocking the lookup. What the checks do not cover: the SHA-256 comes from the same service as
 the archive, so it catches damage and does not authenticate the service; the
 archive is unpacked before the signature is checked; and the designated
 requirement is read from the installed bundle. Whether a session can write that
