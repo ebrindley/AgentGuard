@@ -9,8 +9,24 @@ opencode_browser_cli_requested() {
   (( opencode_browser_needed ))
 }
 
+# Sets window_params, the profile parameters the app's window starts with. From
+# 2.6 the window's program checks what it opens, so it may open links itself
+# (docs/THREAT-MODEL.md section 9). Older windows run plugin code in that program,
+# and a program that a session can change may not be OpenCode's.
+opencode_window() {
+  local window=${1:A} rc=0
+  window_params=(-D GUI=1)
+  ! older "${opencode_version:-}" 2.6 || return 0
+  $sandbox -D GUI=1 /bin/test -w "$window" || rc=$?
+  if (( rc != 1 )); then
+    note "links stay blocked in the OpenCode window: the Guard List lets sessions change $window"
+    return 0
+  fi
+  window_params+=(-D "WINDOW=$window")
+}
+
 opencode_browser_start() {
-  local browser_path entry browser_path_env=$PATH config plugin
+  local browser_path entry browser_path_env=$PATH config
   opencode_browser_pid= opencode_browser_dir=
   browser_path=$(/usr/bin/osascript -l JavaScript "$profile_dir/browser/default-browser.js" 2>/dev/null) || {
     note 'browser handoff unavailable: no default HTTPS browser'; return 0
@@ -52,12 +68,10 @@ opencode_browser_start() {
   export BROWSER="$profile_dir/browser/bin/open"
   (( $#opencode_host_env )) || opencode_host_env=(/usr/bin/env)
   opencode_host_env+=("AGENT_GUARD_BROWSER_SOCKET=$socket" "PATH=$PATH" "BROWSER=$BROWSER")
-  if [[ $mode == gui ]]; then
-    # OpenCode 2.6 replaced the Electron app and refuses its plugin format.
-    plugin="$profile_dir/browser"
-    older "${opencode_version:-}" 2.6 || plugin+=/desktop
+  # From 2.6 the window opens its own sign-in pages (opencode_window).
+  if [[ $mode == gui ]] && older "${opencode_version:-}" 2.6; then
     config=${OPENCODE_CONFIG_CONTENT:-'{}'}
-    config=$(/usr/bin/jq -ce --arg plugin "$plugin" '
+    config=$(/usr/bin/jq -ce --arg plugin "$profile_dir/browser" '
       if type != "object" then error("expected configuration object") else . end |
       .plugins = (.plugins // []) |
       if (.plugins | type) != "array" then error("expected plugin array") else . end |

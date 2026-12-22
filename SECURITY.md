@@ -120,7 +120,14 @@ new write grants. Root identity pinning preserves launch-time automatic grants.
 
 The browser handoff adds one launcher-owned process and one narrow
 request interface. Both OpenCode profiles retain their `lsopen`, `job-creation`
-and executable denies. A guarded caller can ask the helper to open a supported
+and executable denies, with one exception: from OpenCode 2.6 the program of the
+desktop window may use Launch Services, so that its links and sign-in pages open.
+The programs it starts, OpenCode's server and the commands agents run may not. The
+exception relies on OpenCode's checks of what the window opens: web and mail
+addresses, and, for a window plugin the operator approved with permission to
+change workspace files, a workspace file that is not an app, marked executable or
+one of the script types OpenCode lists. The launcher withholds the exception when
+a session can write the window's program. A guarded caller can ask the helper to open a supported
 HTTPS authentication page in the default HTTPS application selected before
 confinement. It cannot supply a program, arguments, a file URL or a custom
 scheme. Helper code and its socket directory are inside the write-protected
