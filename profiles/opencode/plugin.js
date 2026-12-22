@@ -388,7 +388,7 @@ async function guard(input) {
     env.PATH = `${peers}:${env.PATH}`
     // OpenCode starts zsh and bash with -c, neither login nor interactive: zsh
     // reads .zshenv and bash reads BASH_ENV.
-    const zsh = basename(event.shell) === "zsh"
+    const zsh = /^zsh(-|$)/i.test(basename(event.shell))
     const startup = join(peers, "startup")
     if (zsh && !SYSTEM_ZDOTDIR && existsSync(join(startup, ".zshenv"))) {
       env.AGENT_GUARD_ZDOTDIR = env.ZDOTDIR

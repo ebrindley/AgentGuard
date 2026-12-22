@@ -193,11 +193,12 @@ passes a `ZDOTDIR` whose `.zshenv` runs yours, restores your `ZDOTDIR` and then
 adds the wrappers. Commands you run with `!` and OpenCode automations use the
 wrappers too.
 
-Three cases still add an `export PATH` line above the command: OpenCode 1, an
-`/etc/zshenv` that mentions `ZDOTDIR`, and bash with `BASH_ENV` set. Agent Guard
-removes only its own exact leading lines, including those copied from older
-releases, and leaves other shell setup alone. Notices recorded before this
-change keep the line.
+Four cases still add an `export PATH` line above the command: OpenCode 1, an
+OpenCode 2 without that shell hook, an `/etc/zshenv` that mentions `ZDOTDIR`, and
+bash with `BASH_ENV` set. OpenCode drops the line from automations, so in the last
+two cases a startup file can put the native CLIs first there. Agent Guard removes
+only its own exact leading lines, including those copied from older releases, and
+leaves other shell setup alone. Notices recorded before this change keep the line.
 
 A shell started inside a command, such as `zsh -c`, reads `~/.zshenv` again, and
 that file can put the native CLIs first.

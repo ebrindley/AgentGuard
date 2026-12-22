@@ -198,6 +198,7 @@ if (name === 'updated') {
 }
 if (name === 'unsafe-version') assert.equal(health.releases.version, null);
 if (ready) {
+  assert.equal(Boolean(startShell), host === 'v2' && name !== 'unsafe-version', 'the shell hook is registered where the host has it');
   const shell = { command: 'pwd' }, wrappers = join(release, 'peers'), line = `export PATH='${wrappers}':$PATH\n`;
   await before({ tool: 'bash' }, { args: shell });
   assert.equal(shell.command, startShell ? 'pwd' : line + 'pwd', 'the command carries the wrappers only without the shell hook');
