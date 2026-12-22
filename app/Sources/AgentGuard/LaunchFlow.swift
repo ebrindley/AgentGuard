@@ -254,6 +254,13 @@ extension AppController {
         }
     }
 
+    /// Moves on to the last row. A skipped update has completed its row already, and its note stays.
+    private func leaveUpdateRow() {
+        if launch.rows[2].state != .done { launch.setDetail(2, nil) }
+        launch.complete(through: 2)
+        launch.activate(3)
+    }
+
     private func handleStage(_ id: String) {
         switch id {
         case "opencode-found", "opencode-update-check":
@@ -266,10 +273,7 @@ extension AppController {
             launch.complete(through: 2)
             launch.activate(3)
         case "opening":
-            // A skipped update has completed the row already, and its note stays.
-            if launch.rows[2].state != .done { launch.setDetail(2, nil) }
-            launch.complete(through: 2)
-            launch.activate(3)
+            leaveUpdateRow()
         default:
             break
         }
@@ -357,6 +361,8 @@ extension AppController {
             evaluateQuit()
             return
         }
+        // The launcher does not say when the update step ends, so any other failure is the last row's.
+        if launch.rows[2].state == .active, failureCode != .updateFailed { leaveUpdateRow() }
         if status == 0, sawOpening {
             launchActive = false
             windows.close("splash")

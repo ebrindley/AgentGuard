@@ -36,24 +36,26 @@ executable without a shell should be given the absolute path of the shim,
 your home folder.
 
 For the desktop app, open Agent Guard (in `/Applications` or `~/Applications`)
-instead of `OpenCode.app`. Whether the app is the native
-app or the older AppleScript applet, `opencode-gui` is what it runs. The native
-app sets `AGENT_GUARD_APP=1` (and `AGENT_GUARD_APP_AUTO_UPDATE=1` with automatic
-updates on). Then the launcher shows no dialog, prints `agent-guard-stage: <id>`
-lines on standard output (`opencode-found`, `opencode-update-check`,
-`opencode-update-install` when it installs an update, `opencode-update-skipped`
-when that update cannot be downloaded, `opening`), and ends a failure with `agent-guard-error: <code>: <message>` as the last line on standard
-error, with the code `opencode-running`, `opencode-missing`, `update-failed`,
-`project-off` or `other`. The installer prints its own stages (`prepare`,
-`assemble`, `selftest`, `switch`, `verify`, `finish`) the same way, and never
-rebuilds the native app. To install from a downloaded archive, run the release's
-`install.sh --archive agent-guard-<version>.tar.gz`; it refuses an archive of
-another version or one that does not match the SHA-256 built into that
-`install.sh`, and needs no `.sha256` file. The installer refuses to run when
-`~/Applications/Agent Guard.app` is a link; remove the link first. Inside guarded OpenCode, the `agent_guard_status` tool reports
-the loaded advisory plugin and its observed guard release. Run `agent-guard doctor` from Terminal outside
-the guard; [diagnostic coverage](OPERATIONS.md#diagnostic-coverage) explains
-what that check verifies and what it skips.
+instead of `OpenCode.app`. Whether the app is the native app or the older
+AppleScript applet, `opencode-gui` is what it runs. The native app sets
+`AGENT_GUARD_APP=1` (and `AGENT_GUARD_APP_AUTO_UPDATE=1` with automatic updates
+on). Then the launcher shows no dialog, prints `agent-guard-stage: <id>` lines
+on standard output (`opencode-found`, `opencode-update-check`,
+`opencode-update-install` when it starts on an update, `opencode-update-skipped`
+when that update cannot be downloaded, `opening`), and ends a failure with
+`agent-guard-error: <code>: <message>` as the last line on standard error, with
+the code `opencode-running`, `opencode-missing`, `update-failed`, `project-off`
+or `other`. The installer prints its own stages (`prepare`, `assemble`,
+`selftest`, `switch`, `verify`, `finish`) the same way, and never rebuilds the
+native app. To install from a downloaded archive, run the release's `install.sh
+--archive agent-guard-<version>.tar.gz`; it refuses an archive of another
+version or one that does not match the SHA-256 built into that `install.sh`, and
+needs no `.sha256` file. The installer refuses to run when `~/Applications/Agent
+Guard.app` is a link; remove the link first. Inside guarded OpenCode, the
+`agent_guard_status` tool reports the loaded advisory plugin and its observed
+guard release. Run `agent-guard doctor` from Terminal outside the guard;
+[diagnostic coverage](OPERATIONS.md#diagnostic-coverage) explains what that
+check verifies and what it skips.
 
 The sandbox covers the agent and its child processes. Network access remains
 unrestricted, and permitted project files can still be changed or deleted.
