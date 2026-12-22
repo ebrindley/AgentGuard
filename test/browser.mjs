@@ -225,13 +225,15 @@ console.log('ok GUI OAuth retries ignore status and cancel actions from cancelle
 
 // The window half of the plugin for OpenCode 2.6 and later, against stand-ins for
 // the services it uses. test/browser-native.mjs runs the server half in OpenCode.
-async function runWindow(kind, replies, { press } = {}) {
+const manifest = readFileSync(join(source, 'desktop/gui/plugin.toml'), 'utf8')
+assert.match(manifest, /^capabilities = \["server-rpc"\]$/m)
+async function runWindow(kind, replies, { press, refuse } = {}) {
   const commands = [], toasts = [], calls = []
   const services = {
     Servers: { Current: () => 'local' },
     Server: { RpcAsync: async (rpc, method, input, target) => {
       calls.push([rpc, method, { ...input }, { ...target }])
-      const reply = method === 'cancel' ? {} : replies.shift()
+      const reply = method !== 'cancel' ? replies.shift() : refuse ? new Error('no answer') : {}
       return reply instanceof Error ? { ok: false, error: reply.message } : { ok: true, json: { output: reply } }
     } },
     Toast: {
@@ -240,7 +242,7 @@ async function runWindow(kind, replies, { press } = {}) {
     },
   }
   const context = { module: { exports: {} }, require: () => ({ defineWindow: setup => setup }), task: { wait: async () => {}, spawn: run => run() } }
-  vm.runInNewContext(readFileSync(join(source, 'desktop/gui/init.js'), 'utf8'), context)
+  vm.runInNewContext(readFileSync(join(source, 'desktop/gui', manifest.match(/^entry = "(.+)"$/m)[1]), 'utf8'), context)
   context.module.exports({ GetService: name => services[name], AddCommand: command => commands.push(command) })
   assert.deepEqual(commands.map(command => command.id), ['connect-openai', 'connect-opencode', 'connect-claude'])
   await commands.find(command => command.id === `connect-${kind}`).run()
@@ -258,11 +260,52 @@ const started = { id: 'attempt', directory: '/fixture' }
   assert.ok(calls.some(([, method, input]) => method === 'cancel' && input.id === 'attempt'))
   assert.equal(toasts.some(toast => ['success', 'error'].includes(toast.variant)), false)
 }
+{
+  const { toasts } = await runWindow('openai', [started, { state: 'waiting' }, { state: 'waiting' }, { state: 'complete' }], { press: true, refuse: true })
+  assert.deepEqual(toasts.map(toast => toast.title ?? toast), ['Opening sign-in in your browser…', 'Complete sign-in in your browser',
+    'Could not cancel the sign-in', 'Complete sign-in in your browser', 'Provider connected', 'dismissed'])
+}
+{
+  const { toasts, calls } = await runWindow('openai', [started, { state: 'waiting' }, new Error('connection lost')])
+  assert.equal(toasts.find(toast => toast.variant === 'error').description, 'connection lost')
+  assert.deepEqual(calls.at(-1).slice(1, 3), ['cancel', { id: 'attempt' }])
+}
 for (const [replies, wanted] of [
   [[new Error('RPC is unavailable: agent-guard-browser')], 'RPC is unavailable: agent-guard-browser'],
   [[started, { state: 'failed', message: 'refused' }], 'refused'],
 ]) assert.equal((await runWindow('opencode', replies)).toasts.find(toast => toast.variant === 'error').description, wanted)
-console.log('ok window half: progress, completion, cancel, refusal and a server without the plugin')
+console.log('ok window half: progress, completion, cancel, a failed cancel, a lost status, refusal and a server without the plugin')
+
+// OpenCode forgets a cancelled attempt, unless it was already saving the account.
+const { default: serverHalf } = await import(join(source, 'desktop/index.js'))
+for (const [saving, wanted] of [[false, 'cancelled'], [true, 'complete']]) {
+  let methods, connected, polls = 0
+  const cancelled = []
+  const dispose = await serverHalf.setup({
+    location: { directory: '/fixture' },
+    rpc: { register: async (_, handlers) => { methods = handlers } },
+    integration: { oauth: {
+      connect: () => new Promise(resolve => { connected = () => resolve({ data: { attemptID: 'fixture', mode: 'auto', url: '' } }) }),
+      cancel: async target => { cancelled.push(target.attemptID) },
+      status: async () => {
+        if (!saving) throw new Error('attempt not found')
+        return { data: { status: polls++ ? 'complete' : 'pending' } }
+      },
+    } },
+  })
+  const { id } = await methods.start({ kind: 'openai' })
+  await methods.cancel({ id })
+  connected()
+  let state
+  for (let i = 0; i < 100 && ['opening', 'waiting', undefined].includes(state); i++) {
+    await new Promise(resolve => setTimeout(resolve, 10))
+    ;({ state } = await methods.status({ id }))
+  }
+  assert.equal(state, wanted)
+  assert.deepEqual(cancelled, ['fixture'])
+  dispose()
+}
+console.log('ok server half: a cancelled sign-in reports what OpenCode did with it')
 
 const lifecycle = join(run, 'browser.zsh')
 writeFileSync(lifecycle, readFileSync(join(source, '../browser.zsh'), 'utf8')

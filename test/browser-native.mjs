@@ -41,8 +41,8 @@ export default { id: 'fixture-provider', async setup(ctx) {
 const claude = (body) => writeFileSync(join(bin, 'claude'), `#!/bin/zsh -f\n${body}\n`, { mode: 0o755 })
 
 const env = {
-  HOME: home, SHELL: '/bin/zsh', PATH: `${join(browser, 'bin')}:${bin}:/usr/bin:/bin:/usr/sbin:/sbin`, TMPDIR: process.env.TMPDIR,
-  BROWSER: join(browser, 'bin/open'), AGENT_GUARD_BROWSER_SOCKET: socket,
+  HOME: home, SHELL: '/bin/zsh', PATH: `${bin}:/usr/bin:/bin:/usr/sbin:/sbin`, TMPDIR: process.env.TMPDIR,
+  BROWSER: '/usr/bin/false', AGENT_GUARD_BROWSER_SOCKET: socket, // as a saved service environment leaves them
   XDG_CONFIG_HOME: join(home, '.config'), XDG_DATA_HOME: join(home, '.local/share'),
   XDG_STATE_HOME: join(home, '.local/state'), XDG_CACHE_HOME: join(home, '.cache'),
   OPENCODE_CONFIG_CONTENT: JSON.stringify({ plugins: [join(browser, 'desktop'), provider] }),

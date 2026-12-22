@@ -1,13 +1,17 @@
 // The server half of Desktop sign-in for OpenCode 2.6 and later. It runs in
 // OpenCode's server, inside the sandbox, and the window half (gui/init.js) calls
-// it. Only the launcher's helper opens a page, through the shim in BROWSER.
+// it. Only the launcher's helper opens a page, through the shim.
 import { execFile, spawn } from "node:child_process"
 import { randomUUID } from "node:crypto"
+import { delimiter, dirname } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
+import { fileURLToPath } from "node:url"
 
 const limit = 10 * 60 * 1000
 const methods = { openai: "chatgpt-token-sharing", opencode: "device" }
 const attempts = new Map()
+// Not BROWSER or PATH: the environment saved with `opencode service set env` replaces both.
+const shim = fileURLToPath(new URL("../bin/open", import.meta.url))
 
 const object = (properties = {}) => ({
   type: "object", properties, required: Object.keys(properties).filter((name) => name !== "message"), additionalProperties: false,
@@ -24,40 +28,55 @@ const rpc = {
 }
 
 const openPage = (url) => new Promise((resolve, reject) => {
-  if (!process.env.AGENT_GUARD_BROWSER_SOCKET || !process.env.BROWSER) return reject(new Error("The browser helper is unavailable. Reopen Agent Guard."))
-  execFile(process.env.BROWSER, [url], { timeout: 15000 }, (error, _stdout, stderr) =>
+  if (!process.env.AGENT_GUARD_BROWSER_SOCKET) return reject(new Error("The browser helper is unavailable. Reopen Agent Guard."))
+  execFile(shim, [url], { timeout: 15000 }, (error, _stdout, stderr) =>
     error ? reject(new Error(`Could not open the sign-in page: ${stderr.trim().replace(/^Agent Guard browser: (error: )?/, "") || "no answer from the browser helper"}`)) : resolve())
 })
 
 async function connectProvider(oauth, attempt) {
   const integrationID = attempt.kind
   const { data } = await oauth.connect({ integrationID, methodID: methods[integrationID] })
-  const target = { integrationID, attemptID: data.attemptID }
+  const target = { integrationID, attemptID: data.attemptID }, { signal } = attempt.stop
+  const complete = async () => {
+    const { data: { status, message } } = await oauth.status(target)
+    if (status === "failed") throw new Error(message || "The provider refused the sign-in. Try connecting again.")
+    if (status === "expired") throw new Error("Sign-in expired. Try connecting again.")
+    return status === "complete"
+  }
   try {
-    if (attempt.stop.signal.aborted) return
     if (data.mode !== "auto") throw new Error("This provider requires a different connection method")
-    await openPage(data.url)
-    attempt.wait()
-    while (!attempt.stop.signal.aborted) {
-      const { data: { status, message } } = await oauth.status(target)
-      if (status === "complete") return
-      if (status === "failed") throw new Error(message || "The provider refused the sign-in. Try connecting again.")
-      if (status === "expired") throw new Error("Sign-in expired. Try connecting again.")
-      await sleep(1000)
+    if (!signal.aborted) {
+      await openPage(data.url)
+      attempt.wait()
+    }
+    while (!signal.aborted) {
+      if (await complete()) return "complete"
+      await sleep(1000, undefined, { signal }).catch(() => {})
     }
   } finally {
     await oauth.cancel(target).catch(() => {})
   }
+  // OpenCode forgets a cancelled attempt, but still completes one it was already saving.
+  for (;;) {
+    const saved = await complete().catch(() => "cancelled")
+    if (saved) return saved === true ? "complete" : saved
+    await sleep(100)
+  }
 }
 
-// The PTY lets Claude Code call its browser opener, which the launcher's PATH
-// makes the shim. Its own process group lets a stop reach all of it.
+// The PTY lets Claude Code call its browser opener, which PATH makes the shim.
+// Its own process group lets a stop reach all of it.
 const signInClaude = (attempt) => new Promise((resolve, reject) => {
-  const child = spawn("/usr/bin/script", ["-q", "/dev/null", "claude", "auth", "login", "--claudeai"], { detached: true, stdio: "ignore" })
-  attempt.stop.signal.addEventListener("abort", () => { try { process.kill(-child.pid, "SIGTERM") } catch {} })
+  const { signal } = attempt.stop
+  const env = { ...process.env, BROWSER: shim, PATH: `${dirname(shim)}${delimiter}${process.env.PATH ?? ""}` }
+  const child = spawn("/usr/bin/script", ["-q", "/dev/null", "claude", "auth", "login", "--claudeai"], { detached: true, stdio: "ignore", env })
+  const stop = () => { try { process.kill(-child.pid, "SIGTERM") } catch {} }
+  signal.addEventListener("abort", stop)
   child.once("error", () => reject(new Error("Could not start Claude Code")))
   child.once("close", (code) => {
-    if (code === 0) return resolve()
+    signal.removeEventListener("abort", stop)
+    if (code === 0) return resolve("complete")
+    if (signal.aborted) return resolve("cancelled")
     if (code === 127) return reject(new Error("The claude command was not found. Install Claude Code, then try again."))
     reject(new Error("Claude Code exited before completing sign-in; its credential permissions may require sign-in outside Agent Guard"))
   })
@@ -69,11 +88,10 @@ function begin(oauth, kind) {
   const id = randomUUID(), attempt = { kind, state: "opening", stop: new AbortController() }
   const settle = (state, message) => { if (["opening", "waiting"].includes(attempt.state)) Object.assign(attempt, { state, message }) }
   attempt.wait = () => { if (attempt.state === "opening") attempt.state = "waiting" }
-  attempt.stop.signal.addEventListener("abort", () => settle("cancelled"))
   const timer = setTimeout(() => { settle("failed", "Sign-in timed out after 10 minutes. Start it again."); attempt.stop.abort() }, limit)
   attempts.set(id, attempt)
   const run = kind === "claude" ? signInClaude(attempt) : connectProvider(oauth, attempt)
-  run.then(() => settle("complete"), (error) => settle("failed", error.message)).finally(() => clearTimeout(timer))
+  run.then(settle, (error) => settle("failed", error.message)).finally(() => clearTimeout(timer))
   return id
 }
 

@@ -26,11 +26,21 @@ module.exports = plugin.defineWindow((ctx) => {
       if (!reply.ok) throw new Error(reply.error || "OpenCode's server did not answer")
       return reply.json.output
     }
-    const toast = Toast.Show({ title: "Opening sign-in in your browser…", description: note, variant: "loading", persistent: true })
+    let toast = Toast.Show({ title: "Opening sign-in in your browser…", description: note, variant: "loading", persistent: true })
+    let stop = async () => {}, over = false
     try {
       const { id, directory } = await call("start", { kind })
       target.directory = directory
-      const cancel = () => { task.spawn(() => call("cancel", { id }).catch(() => {})) }
+      stop = () => call("cancel", { id })
+      const waiting = {
+        title: "Complete sign-in in your browser", description: note, persistent: true,
+        actions: [{ label: "Cancel", run: () => { task.spawn(cancel) } }],
+      }
+      const cancel = () => stop().catch((error) => {
+        if (over) return
+        Toast.Error("Could not cancel the sign-in", error.message)
+        toast = Toast.Show(waiting) // Pressing Cancel closed the last one.
+      })
       let shown = "opening"
       for (;;) {
         const { state, message } = await call("status", { id })
@@ -39,16 +49,15 @@ module.exports = plugin.defineWindow((ctx) => {
         if (state !== "opening" && state !== "waiting") return
         if (state !== shown) {
           shown = state
-          toast.Update({
-            title: "Complete sign-in in your browser", description: note, persistent: true,
-            actions: [{ label: "Cancel", run: cancel }],
-          })
+          toast.Update(waiting)
         }
         await task.wait(1)
       }
     } catch (error) {
       Toast.Error("Could not complete sign-in", error.message)
+      await stop().catch(() => {}) // It may still be running when only its status was lost.
     } finally {
+      over = true
       toast.Dismiss()
     }
   }

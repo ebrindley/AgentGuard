@@ -372,9 +372,10 @@ Agent Guard**, **Connect OpenCode through Agent Guard**, or **Sign in Claude Cod
 through Agent Guard**. Agent Guard adds these commands with a plugin; OpenCode's
 own **Open browser** buttons still use the denied native opener and do nothing.
 ChatGPT and OpenCode Console use their existing backend authentication APIs. The
-command shows completion or an error and offers cancellation while waiting; a
-command chosen again replaces the sign-in it started before. OpenCode Go's
-API-key methods need no browser handoff.
+command shows completion or an error and offers cancellation while waiting. On
+OpenCode 2.6.4 and later, a command chosen again replaces the sign-in it started
+before; on versions before 2.6, cancel the first one. OpenCode Go's API-key
+methods need no browser handoff.
 
 OpenCode 2.6.4 and later ask once whether to enable the **Agent Guard sign-in**
 plugin, and again only when an Agent Guard release changes it. It asks for one
