@@ -69,11 +69,11 @@ module.exports.default = Plugin.define({
       }
     }
     for (const [id, title, method] of [
-      ['openai', 'Connect ChatGPT through Agent Guard', 'chatgpt-token-sharing'],
-      ['opencode', 'Connect OpenCode through Agent Guard', 'device'],
+      ['openai', 'Connect ChatGPT in browser', 'chatgpt-token-sharing'],
+      ['opencode', 'Connect OpenCode in browser', 'device'],
     ]) ctx.add(Command, { id: `connect-${id}`, title, run: () => connect(id, method) })
     ctx.add(Command, {
-      id: 'connect-claude', title: 'Sign in Claude Code through Agent Guard',
+      id: 'connect-claude', title: 'Sign in to Claude Code in browser',
       run: async () => {
         const toast = ctx.toast.show({
           title: 'Opening Claude Code sign-in…',

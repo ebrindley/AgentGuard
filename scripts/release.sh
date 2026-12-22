@@ -52,6 +52,10 @@ files=(
   profiles/opencode/browser/package.json
   profiles/opencode/browser/index.js
   profiles/opencode/browser/gui.cjs
+  profiles/opencode/browser/desktop/package.json
+  profiles/opencode/browser/desktop/index.js
+  profiles/opencode/browser/desktop/gui/plugin.toml
+  profiles/opencode/browser/desktop/gui/init.js
   profiles/opencode/skills.zsh
   profiles/opencode/protected.sb
   profiles/opencode/credentials.sb
