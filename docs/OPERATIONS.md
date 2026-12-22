@@ -186,22 +186,26 @@ runtime health, effective permissions or desktop approval mode.
 
 ### Command display
 
-On OpenCode 2, commands keep the agent's own text in shell notices, the
+Commands keep the agent's own text in the session, shell notices, the
 running-shell list and copied commands. As each shell starts, Agent Guard puts
-the peer wrappers first on `PATH` through OpenCode's shell hook. For zsh it
-passes a `ZDOTDIR` whose `.zshenv` runs yours, restores your `ZDOTDIR` and then
-adds the wrappers. Commands you run with `!` and OpenCode automations use the
-wrappers too.
+the peer wrappers first on `PATH` through OpenCode's shell hook. zsh gets a
+`ZDOTDIR` whose `.zshenv` runs yours, and bash gets a `BASH_ENV` whose file runs
+yours; both restore your own settings and then add the wrappers. In OpenCode 2,
+commands you run with `!` and OpenCode automations use the wrappers too, in zsh
+and bash. Your `!` commands in OpenCode 1, and `` !`command` `` inside a custom
+slash command in either version, run as your shell sets them up.
 
-Four cases still add an `export PATH` line above the command: OpenCode 1, an
-OpenCode 2 without that shell hook, an `/etc/zshenv` that mentions `ZDOTDIR`, and
-bash with `BASH_ENV` set. OpenCode drops the line from automations, so in the last
-two cases a startup file can put the native CLIs first there. Agent Guard removes
-only its own exact leading lines, including those copied from older releases, and
-leaves other shell setup alone. Notices recorded before this change keep the line.
+Two cases still add an `export PATH` line above the command: an `/etc/zshenv`
+that mentions `ZDOTDIR` (in OpenCode 2, only for zsh), and an OpenCode 2 without
+that shell hook. OpenCode drops the line from automations, so in the first case a
+startup file can put the native CLIs first there. Agent Guard does not see a
+`ZDOTDIR` set by another file that `/etc/zshenv` reads; there too the native CLIs
+can come first. Agent Guard removes only its own exact leading lines, including
+those copied from older releases, and leaves other shell setup alone. Commands
+recorded before this change keep the line.
 
-A shell started inside a command, such as `zsh -c`, reads `~/.zshenv` again, and
-that file can put the native CLIs first.
+A shell started inside a command, such as `zsh -c`, reads your startup file again,
+and that file can put the native CLIs first.
 
 ## Requirements
 

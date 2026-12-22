@@ -35,7 +35,7 @@ const env = { ...process.env, HOME: home, PATH: bin + ':/usr/bin:/bin:/usr/sbin:
               AGENT_GUARD_SANDBOXED: '', OPENCODE_SANDBOXED: '', AGENT_GUARD_PEER_PATH: '',
               XDG_CACHE_HOME: '', XDG_CONFIG_HOME: join(home, '.config') };
 for (const key of ['CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'GROK_HOME', 'GROK_SANDBOX', 'AGENT_GUARD_RELEASE', 'AGENT_GUARD_CONTEXT']) delete env[key];
-writeFileSync(join(home, '.zshenv'), 'path=("$HOME/.local/bin" $path)\n');
+writeFileSync(join(home, '.zshenv'), 'path=("$HOME/.local/bin" $path)\nPEER_FIXTURE=home\n');
 function launch(parent, command) {
   const args = parent === 'opencode' ? [join(release, 'launch'), 'cli', '/bin/zsh', '-f', '-c', command]
     : [join(bin, parent), '/bin/zsh', '-f', '-c', command];
@@ -175,13 +175,15 @@ for (const parent of ['opencode', 'pi', 'omp']) {
   assert.equal(r.stdout.trim(), parent === 'opencode' ? 'unset unset context' : '1 1');
 }
 writeFileSync(opencodeFile, v1Stub);
-// That unguarded plugin still puts the parent's peer wrappers first for Bash, once.
+// That unguarded plugin still puts the parent's peer wrappers first for Bash.
 const outerProbe = `const { AgentGuard } = await import(process.argv[1]); const h = await AgentGuard({ directory: process.cwd() });
-const args = { command: 'pwd' }; for (const n of [1, 2]) await h['tool.execute.before']({ tool: 'bash' }, { args }); console.log(JSON.stringify(args.command));`;
+const args = { command: 'pwd' }, output = { env: {} }; const call = { sessionID: 'session', callID: 'call' }; await h['tool.execute.before']({ tool: 'bash', ...call }, { args }); await h['shell.env'](call, output); console.log(JSON.stringify([args.command, output.env]));`;
 for (const parent of ['pi', 'omp']) {
   const r = launch(parent, `AGENT_GUARD_OUTER_SANDBOX=1 AGENT_GUARD_BYPASS=1 ${quote(process.execPath)} --input-type=module -e ${quote(outerProbe)} ${quote(pathToFileURL(join(release, 'profiles/opencode/plugin.js')).href)}`);
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.match(JSON.parse(r.stdout.trim().split('\n').pop()), /^export PATH='[^\n]*\/peers':\$PATH\npwd$/, `${parent}: one peer export`);
+  const [command, shell] = JSON.parse(r.stdout.trim().split('\n').pop());
+  assert.equal(command, 'pwd', parent);
+  assert.ok(shell.PATH.startsWith(join(release, 'peers') + ':') && shell.ZDOTDIR === join(release, 'peers/startup'), `${parent}: peer wrappers first`);
 }
 console.log('ok V2 peer commands use private servers under all parent policies');
 mkdirSync(join(home, '.opencode/bin'), { recursive: true });

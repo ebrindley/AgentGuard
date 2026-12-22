@@ -1,0 +1,21 @@
+# OpenCode starts bash with BASH_ENV at this file (peerEnv in
+# profiles/opencode/plugin.js). It does for bash what .zshenv here does for zsh.
+__agent_guard_peers=${BASH_ENV%/startup/bash}
+if [ "${ZDOTDIR-}" = "$__agent_guard_peers/startup" ]; then
+  if [ -n "${AGENT_GUARD_ZDOTDIR+x}" ]; then export ZDOTDIR=$AGENT_GUARD_ZDOTDIR; else unset ZDOTDIR; fi
+fi
+if [ -n "${AGENT_GUARD_BASH_ENV+x}" ]; then export BASH_ENV=$AGENT_GUARD_BASH_ENV; else unset BASH_ENV; fi
+unset AGENT_GUARD_ZDOTDIR AGENT_GUARD_BASH_ENV
+# As bash does: expand the value, then a leading ~, read a bare name from the
+# current folder and ignore a missing file.
+eval "__agent_guard_env=\"${BASH_ENV-}\""
+case $__agent_guard_env in
+  "~/"*) __agent_guard_env=$HOME/${__agent_guard_env#"~/"} ;;
+  */* | "") ;;
+  *) __agent_guard_env=./$__agent_guard_env ;;
+esac
+# The file may turn on errexit. Its final status does not end the shell, and
+# "builtin" keeps bash 5 from ignoring a failure inside it because of the ||.
+[ ! -r "$__agent_guard_env" ] || builtin . "$__agent_guard_env" || :
+export PATH="$__agent_guard_peers:$PATH"
+unset __agent_guard_peers __agent_guard_env

@@ -39,7 +39,6 @@ const logs = join(home, '.cc-safety-net/logs');
 const marker = 'PRIVATE-MARKER-do-not-export';
 for (const dir of [directory, checker, logs, join(release, 'profiles/opencode'), join(release, 'vendor/cc-safety-net/dist'), join(release, 'peers/startup')])
   fs.mkdirSync(dir, { recursive: true });
-fs.writeFileSync(join(release, 'peers/startup/.zshenv'), '');
 fs.writeFileSync(join(release, 'package.json'), '{"type":"module"}');
 fs.writeFileSync(join(release, 'RELEASE'), '1.0.0-fixture\n');
 fs.writeFileSync(join(release, 'VERSION'), name === 'unsafe-version' ? marker + '\n' : name === 'updated' ? '1.0.0.1\n' : '1.0.0\n');
@@ -200,14 +199,25 @@ if (name === 'unsafe-version') assert.equal(health.releases.version, null);
 if (ready) {
   assert.equal(Boolean(startShell), host === 'v2' && name !== 'unsafe-version', 'the shell hook is registered where the host has it');
   const shell = { command: 'pwd' }, wrappers = join(release, 'peers'), line = `export PATH='${wrappers}':$PATH\n`;
-  await before({ tool: 'bash' }, { args: shell });
-  assert.equal(shell.command, startShell ? 'pwd' : line + 'pwd', 'the command carries the wrappers only without the shell hook');
-  if (startShell) {
-    const event = { command: 'pwd', shell: '/bin/zsh', env: { PATH: '/usr/bin', ZDOTDIR: '/user' } };
+  const startup = join(wrappers, 'startup'), system = name === 'native-app-off';
+  const call = { sessionID: 'session', callID: 'call' };
+  await before({ tool: 'bash', ...call }, { args: shell });
+  assert.equal(shell.command, (host === 'v1' ? system : !startShell) ? line + 'pwd' : 'pwd', 'the command carries the wrappers only where no hook can');
+  const zsh = { ZDOTDIR: startup, AGENT_GUARD_ZDOTDIR: '/user' }, bash = { BASH_ENV: join(startup, 'bash'), AGENT_GUARD_BASH_ENV: '/user/env' };
+  // updated stands for a session whose release a later update removed.
+  const removed = name === 'updated';
+  if (removed) fs.rmSync(wrappers, { recursive: true });
+  if (host === 'v1') {
+    Object.assign(process.env, { ZDOTDIR: '/user', BASH_ENV: '/user/env' });
+    const output = { env: { PATH: '/usr/bin' } };
+    await hooks['shell.env']({ cwd: directory, ...call }, output);
+    assert.deepEqual(output.env, system || removed ? { PATH: '/usr/bin' } : { PATH: `${wrappers}:/usr/bin`, ...zsh, ...bash });
+  }
+  if (startShell) for (const path of ['/bin/zsh', '/bin/bash']) {
+    const env = { PATH: '/usr/bin', ZDOTDIR: '/user', BASH_ENV: '/user/env' }, event = { command: 'pwd', shell: path, env: { ...env } };
     await startShell(event);
-    const system = name === 'native-app-off';
-    assert.equal(event.command, system ? line + 'pwd' : 'pwd');
-    assert.deepEqual(event.env, { PATH: `${wrappers}:/usr/bin`, ...(system ? { ZDOTDIR: '/user' } : { ZDOTDIR: join(wrappers, 'startup'), AGENT_GUARD_ZDOTDIR: '/user' }) });
+    assert.equal(event.command, system && path === '/bin/zsh' ? line + 'pwd' : 'pwd');
+    assert.deepEqual(event.env, removed ? env : { ...env, PATH: `${wrappers}:/usr/bin`, ...bash, ...(path === '/bin/zsh' && !system ? zsh : {}) });
   }
   // A Seatbelt denial in a shell command's output gets the sandbox note, once.
   const after = hooks['tool.execute.after'];
