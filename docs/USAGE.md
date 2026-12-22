@@ -374,9 +374,9 @@ launcher-owned helper. The desktop and backend still cannot call Launch
 Services directly. The helper selects the default HTTPS application at launch;
 requests cannot select another application, pass launch arguments, or open files.
 
-In OpenCode Desktop, open the command palette and choose **Connect ChatGPT through
-Agent Guard**, **Connect OpenCode through Agent Guard**, or **Sign in Claude Code
-through Agent Guard**. Agent Guard adds these commands with a plugin; OpenCode's
+In OpenCode Desktop, open the command palette and choose **Connect ChatGPT in
+browser**, **Connect OpenCode in browser**, or **Sign in to Claude Code in
+browser**. Agent Guard adds these commands with a plugin; OpenCode's
 own **Open browser** buttons still use the denied native opener and do nothing.
 ChatGPT and OpenCode Console use their existing backend authentication APIs. The
 command shows completion or an error and offers cancellation while waiting. On

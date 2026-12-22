@@ -3,10 +3,10 @@
 const plugin = require("@opencode/plugin")
 
 const commands = [
-  { id: "connect-openai", kind: "openai", title: "Connect ChatGPT through Agent Guard", done: "Provider connected" },
-  { id: "connect-opencode", kind: "opencode", title: "Connect OpenCode through Agent Guard", done: "Provider connected" },
+  { id: "connect-openai", kind: "openai", title: "Connect ChatGPT in browser", done: "Provider connected" },
+  { id: "connect-opencode", kind: "opencode", title: "Connect OpenCode in browser", done: "Provider connected" },
   {
-    id: "connect-claude", kind: "claude", title: "Sign in Claude Code through Agent Guard",
+    id: "connect-claude", kind: "claude", title: "Sign in to Claude Code in browser",
     done: "Claude Code sign-in finished. Connect Claude Agent in Providers.",
     note: "Uses the shared Claude Code account. Credential saving remains subject to its sandbox permissions.",
   },
