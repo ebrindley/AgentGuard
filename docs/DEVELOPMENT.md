@@ -94,8 +94,8 @@ launcher retains its original environment. Filesystem grants, credential denies
 and process/Launch Services restrictions are unchanged.
 
 Each host still registers one Guard tool-before hook and uses the same command
-checker and filesystem rules. V2 adds one adapter registration, one shell-start
-hook that sets the peer wrappers' environment and one read-only
+checker and filesystem rules, and one shell-start hook that sets the peer
+wrappers' environment. V2 adds one adapter registration and one read-only
 RPC registration with status and permission methods. No path grants or policy
 verdicts change. Runtime selection adds one major-version compatibility check;
 desktop ownership checks grow from one (app) to two (app and service).

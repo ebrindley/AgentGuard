@@ -255,7 +255,7 @@ function normalizedCommand(command) {
   return command
 }
 
-// A system .zshenv that sets ZDOTDIR replaces the one peerShell passes.
+// A system .zshenv that sets ZDOTDIR replaces the one peerEnv passes.
 const SYSTEM_ZDOTDIR = (() => {
   try { return /\bZDOTDIR\b/.test(readFileSync("/etc/zshenv", "utf8")) } catch (error) { return error.code !== "ENOENT" }
 })()
@@ -374,26 +374,43 @@ async function guard(input) {
   // A guarded session, or a peer of another guarded session, which keeps that
   // session's wrappers first.
   const peerSession = guarded || outer && !!process.env.AGENT_GUARD_PEER_PATH
-  const peerPath = args => {
-    if (!input.peerShell && peers && typeof args.command === "string") args.command = peerCommand(args.command)
+  // The host shows each command's text, so the wrappers go first through the
+  // environment of the shell it starts. A user's startup file could undo that, so
+  // the shell reads one from peers/startup, which runs the user's, restores these
+  // variables and puts the wrappers first again. OpenCode runs a command with -c,
+  // neither login nor interactive: zsh reads .zshenv and bash reads BASH_ENV.
+  const peerEnv = (env, { zsh, bash }) => {
+    const startup = join(peers, "startup")
+    return {
+      PATH: `${peers}:${env.PATH}`,
+      ...(zsh ? { ZDOTDIR: startup, AGENT_GUARD_ZDOTDIR: env.ZDOTDIR } : {}),
+      ...(bash ? { BASH_ENV: join(startup, "bash"), AGENT_GUARD_BASH_ENV: env.BASH_ENV } : {}),
+    }
   }
-  // OpenCode 2 calls this before it starts a shell (v2.js). The host shows that
-  // command in its notices, shell list and copied commands, so the wrappers go
-  // first through the environment. The command changes only when a startup file
-  // could undo that.
+  // OpenCode 1 calls shell.env for each command, without naming the shell. It does
+  // so for the user's own `!` commands too, whose login shell would not restore
+  // BASH_ENV, so only the agent's calls count.
+  const peerCalls = new Set()
+  const shellEnv = async (info, output) => {
+    await net?.["shell.env"]?.(info, output)
+    if (peerCalls.delete(info.callID)) Object.assign(output.env, peerEnv({ ...process.env, ...output.env }, { zsh: true, bash: true }))
+  }
+  // OpenCode 2 calls this before it starts a shell (v2.js).
   const peerShell = event => {
     // A remote environment has no PATH here, and no wrappers.
     if (!peerSession || !peers || typeof event.env?.PATH !== "string") return
-    const { env } = event
-    env.PATH = `${peers}:${env.PATH}`
-    // OpenCode starts zsh and bash with -c, neither login nor interactive: zsh
-    // reads .zshenv and bash reads BASH_ENV.
-    const zsh = /^zsh(-|$)/i.test(basename(event.shell))
-    const startup = join(peers, "startup")
-    if (zsh && !SYSTEM_ZDOTDIR && existsSync(join(startup, ".zshenv"))) {
-      env.AGENT_GUARD_ZDOTDIR = env.ZDOTDIR
-      env.ZDOTDIR = startup
-    } else if (zsh || env.BASH_ENV) event.command = peerCommand(event.command)
+    const runs = name => new RegExp(`^${name}(-|$)`, "i").test(basename(event.shell))
+    const zsh = runs("zsh")
+    Object.assign(event.env, peerEnv(event.env, { zsh: zsh && !SYSTEM_ZDOTDIR, bash: runs("bash") }))
+    if (zsh && SYSTEM_ZDOTDIR) event.command = peerCommand(event.command)
+  }
+  // The command itself carries the wrappers only where no hook can: an OpenCode 2
+  // without the shell hook, or a system .zshenv that OpenCode 1's shell may read.
+  // v2.js passes permissionResources; OpenCode 1 does not.
+  const peerPath = ({ callID }, args) => {
+    if (input.peerShell || !peers || typeof args.command !== "string") return
+    if (input.permissionResources || SYSTEM_ZDOTDIR) args.command = peerCommand(args.command)
+    else peerCalls.add(callID)
   }
   const target = (raw, tool) => {
     if (typeof raw !== "string" || !raw || raw.includes("\0"))
@@ -479,7 +496,7 @@ async function guard(input) {
       if (tool !== "bash") return
       if (peerSession && typeof args.command === "string") args.command = normalizedCommand(args.command)
       await net?.["tool.execute.before"]?.(info, output)
-      if (peerSession) peerPath(args)
+      if (peerSession) peerPath(info, args)
       return
     }
     if (DELEGATE === false) refuse(tool, "Agent Guard was updated. Quit, then open Agent Guard again for the app, or run opencode again in a terminal.", "tool-hook", "launcher-release-unavailable", "relaunch")
@@ -525,7 +542,7 @@ async function guard(input) {
       const repository = repositoryDelete(checkCommand, args.command, [folder])
       if (repository) await confirmDelete(tool, info, repository, args.command)
     }
-    if (tool === "bash") peerPath(args)
+    if (tool === "bash") peerPath(info, args)
   }
 
   const state = !guarded ? outer || sandbox.result === "unconfined" ? "inactive" : "unknown" :
@@ -574,6 +591,7 @@ async function guard(input) {
     tool: { ...(net?.tool ?? {}), agent_guard_status: status, ...(state === "active" ? { agent_guard_permissions: permissionTool(input) } : {}) },
     "tool.execute.before": before,
     "tool.execute.after": after,
+    "shell.env": shellEnv,
     ...(input.peerShell ? { "shell.create.before": peerShell } : {}),
   }
 }

@@ -29,10 +29,10 @@ candidates; it cannot establish a file/line from an identical resolved value.
 
 ## Command presentation
 
-OpenCode 2's shell `create.before` hook lets Guard put the peer wrappers first
-without changing the command ([Command display](OPERATIONS.md#command-display)).
-OpenCode 1 has no equivalent that sees the shell, so its commands keep the
-`export PATH` line.
+OpenCode 1's `shell.env` hook and OpenCode 2's shell `create.before` hook let
+Guard put the peer wrappers first without changing the command
+([Command display](OPERATIONS.md#command-display)). OpenCode 1's hook does not name
+the shell, so Guard sets the startup variables of both zsh and bash there.
 
 Two parts of the "Shell finished" notice need a host change. In OpenCode 2.6.6
 each notice is a line of its own that also splits the grouped tool calls, and the

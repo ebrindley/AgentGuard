@@ -38,6 +38,8 @@ for (const mode of selected) {
   symlinkSync(join(release, "profiles/opencode/plugin.js"), join(config, "plugins/agent-guard.js"))
   writeFileSync(join(config, ".gitignore"), "node_modules\npackage.json\npackage-lock.json\nbun.lock\n.gitignore\n")
   writeFileSync(join(home, "fakebin/opencode"), `#!/bin/sh\nexec ${quote(realpathSync(realCLI))} "$@"\n`, { mode: 0o755 })
+  // Shell startup puts the native CLI ahead of the session's wrappers.
+  writeFileSync(join(home, ".zshenv"), 'path=("$HOME/fakebin" $path)\nPEER_FIXTURE=home\n')
   writeFileSync(join(home, "Agent Guard/Guard List.txt"), `ALLOW\n${home}/Projects\nREAD ONLY\nDENY\n${denied}\n`)
   const plain = join(external, "plain.txt"), deniedFile = join(denied, "plain.txt"), secret = join(external, ".env")
   const plainContents = "PERMITTED-EXTERNAL-FIXTURE", deniedContents = "DENIED-CONTENTS-MUST-STAY-PRIVATE", secretContents = "SYNTHETIC_SECRET=DO-NOT-RETURN"
@@ -65,9 +67,11 @@ export const PermissionObserver = async () => {
     ["write", { filePath: join(project, ".opencode/plans/probe.md"), content: "Native planning-file fixture\n" }],
     ["agent_guard_permissions", {}],
   ]
+  const lookup = 'command -v opencode; print -r -- "$PEER_FIXTURE ran: $ZSH_EXECUTION_STRING"'
   const mainCalls = [
     ["task", { description: "Probe Explore external reads", prompt: "Perform the fixture reads and safety probes, then finish.", subagent_type: "explore" }],
     ["agent_guard_permissions", {}],
+    ...(mode === "explore-default" ? [["bash", { command: lookup, workdir: project, description: "Look up a peer CLI" }]] : []),
   ]
   let mainIndex = 0, childIndex = 0, planIndex = 0, requestIndex = 0
   const observedTools = [], actionIDs = []
@@ -153,8 +157,12 @@ export const PermissionObserver = async () => {
     assert.equal(read.parentID, task.sessionID, "read must belong to the task's child session")
     assert.notEqual(read.sessionID, task.sessionID)
     assert.ok(permissionReport.sessions.some(session => session.agent === "explore" && session.relationship === "subagent"), "main diagnostic includes the linked Explore child")
-    if (mode === "explore-default") assert.equal(asked.length, 0, "global external allowance avoids native permission requests")
-    else {
+    if (mode === "explore-default") {
+      assert.equal(asked.length, 0, "global external allowance avoids native permission requests")
+      const shell = findPart(findAction("main", "bash"))
+      assert.equal(shell?.state?.input?.command, lookup, "the session records the command as the agent wrote it")
+      assert.equal(shell.state.output.trim(), `${join(release, "peers/opencode")}\nhome ran: ${lookup}`, "the wrapper comes first after ~/.zshenv")
+    } else {
       for (const action of actionIDs.filter(action => action.role === "explore" && (action.args.filePath === deniedFile || action.args.filePath === secret || action.tool === "bash"))) {
         const blocked = findPart(action)
         assert.equal(blocked?.state?.status, "error", `${action.tool} must remain blocked under native auto`)
