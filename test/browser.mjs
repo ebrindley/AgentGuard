@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
-import { createConnection } from 'node:net'
+import { createConnection, createServer } from 'node:net'
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -276,35 +276,46 @@ for (const [replies, wanted] of [
 ]) assert.equal((await runWindow('opencode', replies)).toasts.find(toast => toast.variant === 'error').description, wanted)
 console.log('ok window half: progress, completion, cancel, a failed cancel, a lost status, refusal and a server without the plugin')
 
-// OpenCode forgets a cancelled attempt, unless it was already saving the account.
+// The server half stopped at each step, against a stand-in for OpenCode's OAuth
+// API. OpenCode forgets a cancelled attempt, unless it was already saving it.
 const { default: serverHalf } = await import(join(source, 'desktop/index.js'))
-for (const [saving, wanted] of [[false, 'cancelled'], [true, 'complete']]) {
-  let methods, connected, polls = 0
-  const cancelled = []
+const stalled = join(run, 'stalled'), asked = []
+const silent = createServer(connection => { asked.push(connection) }).listen(stalled)
+process.env.AGENT_GUARD_BROWSER_SOCKET = stalled
+const pending = { status: 'pending' }
+for (const [step, after, wanted] of [
+  ['connecting', [], { state: 'cancelled' }],
+  ['opening the page', [], { state: 'cancelled' }],
+  ['opening the page', [pending, { status: 'complete' }], { state: 'complete' }],
+  ['opening the page', [pending, { status: 'failed', message: 'disk full' }], { state: 'failed', message: 'disk full' }],
+]) {
+  let methods, connected
+  const cancelled = [], pages = asked.length
+  const until = async ready => { for (let i = 0; i < 300; i++) { if (await ready()) return; await new Promise(resolve => setTimeout(resolve, 10)) } assert.fail(`${step}: ${wanted.state} not reached`) }
+  const attempt = { data: { attemptID: 'fixture', mode: 'auto', url: 'https://auth.openai.com/' } }
   const dispose = await serverHalf.setup({
     location: { directory: '/fixture' },
     rpc: { register: async (_, handlers) => { methods = handlers } },
     integration: { oauth: {
-      connect: () => new Promise(resolve => { connected = () => resolve({ data: { attemptID: 'fixture', mode: 'auto', url: '' } }) }),
+      connect: () => new Promise(resolve => { connected = () => resolve(attempt) }),
       cancel: async target => { cancelled.push(target.attemptID) },
-      status: async () => {
-        if (!saving) throw new Error('attempt not found')
-        return { data: { status: polls++ ? 'complete' : 'pending' } }
-      },
+      status: async () => { if (!after.length) throw new Error('attempt not found'); return { data: after.shift() } },
     } },
   })
   const { id } = await methods.start({ kind: 'openai' })
+  if (step !== 'connecting') { connected(); await until(() => asked.length > pages) }
   await methods.cancel({ id })
+  let reply
+  await until(async () => { reply = await methods.status({ id }); return !['opening', 'waiting'].includes(reply.state) })
+  assert.deepEqual(reply, wanted)
   connected()
-  let state
-  for (let i = 0; i < 100 && ['opening', 'waiting', undefined].includes(state); i++) {
-    await new Promise(resolve => setTimeout(resolve, 10))
-    ;({ state } = await methods.status({ id }))
-  }
-  assert.equal(state, wanted)
+  await until(() => cancelled.length)
   assert.deepEqual(cancelled, ['fixture'])
   dispose()
 }
+for (const connection of asked) connection.destroy()
+silent.close()
+delete process.env.AGENT_GUARD_BROWSER_SOCKET
 console.log('ok server half: a cancelled sign-in reports what OpenCode did with it')
 
 const lifecycle = join(run, 'browser.zsh')

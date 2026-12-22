@@ -27,39 +27,47 @@ const rpc = {
   },
 }
 
-const openPage = (url) => new Promise((resolve, reject) => {
+const openPage = (url, signal) => new Promise((resolve, reject) => {
   if (!process.env.AGENT_GUARD_BROWSER_SOCKET) return reject(new Error("The browser helper is unavailable. Reopen Agent Guard."))
-  execFile(shim, [url], { timeout: 15000 }, (error, _stdout, stderr) =>
+  execFile(shim, [url], { timeout: 15000, signal }, (error, _stdout, stderr) =>
     error ? reject(new Error(`Could not open the sign-in page: ${stderr.trim().replace(/^Agent Guard browser: (error: )?/, "") || "no answer from the browser helper"}`)) : resolve())
 })
 
+function isComplete({ data: { status, message } }) {
+  if (status === "failed") throw new Error(message || "The provider refused the sign-in. Try connecting again.")
+  if (status === "expired") throw new Error("Sign-in expired. Try connecting again.")
+  return status === "complete"
+}
+
 async function connectProvider(oauth, attempt) {
-  const integrationID = attempt.kind
-  const { data } = await oauth.connect({ integrationID, methodID: methods[integrationID] })
-  const target = { integrationID, attemptID: data.attemptID }, { signal } = attempt.stop
-  const complete = async () => {
-    const { data: { status, message } } = await oauth.status(target)
-    if (status === "failed") throw new Error(message || "The provider refused the sign-in. Try connecting again.")
-    if (status === "expired") throw new Error("Sign-in expired. Try connecting again.")
-    return status === "complete"
+  const integrationID = attempt.kind, { signal } = attempt.stop
+  const connecting = oauth.connect({ integrationID, methodID: methods[integrationID] })
+  await Promise.race([connecting, new Promise((resolve) => signal.addEventListener("abort", resolve))])
+  if (signal.aborted) {
+    // Its page never opened, so there is no account to wait for.
+    connecting.then(({ data }) => oauth.cancel({ integrationID, attemptID: data.attemptID })).catch(() => {})
+    return "cancelled"
   }
+  const { data } = await connecting
+  const target = { integrationID, attemptID: data.attemptID }
   try {
     if (data.mode !== "auto") throw new Error("This provider requires a different connection method")
-    if (!signal.aborted) {
-      await openPage(data.url)
-      attempt.wait()
-    }
+    await openPage(data.url, signal)
+    attempt.wait()
     while (!signal.aborted) {
-      if (await complete()) return "complete"
+      if (isComplete(await oauth.status(target))) return "complete"
       await sleep(1000, undefined, { signal }).catch(() => {})
     }
+  } catch (error) {
+    if (!signal.aborted) throw error
   } finally {
     await oauth.cancel(target).catch(() => {})
   }
-  // OpenCode forgets a cancelled attempt, but still completes one it was already saving.
+  // OpenCode forgets a cancelled attempt, but still finishes one it was already saving.
   for (;;) {
-    const saved = await complete().catch(() => "cancelled")
-    if (saved) return saved === true ? "complete" : saved
+    const reply = await oauth.status(target).catch(() => undefined)
+    if (!reply) return "cancelled"
+    if (isComplete(reply)) return "complete"
     await sleep(100)
   }
 }
