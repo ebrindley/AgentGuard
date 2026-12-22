@@ -206,13 +206,13 @@ build needs a clean checkout; `--identity NAME` signs with that identity instead
 of ad hoc. The script runs `scripts/release.sh` for the engine payload, builds the
 Swift package in `app/` (universal when the toolchain can), assembles
 `Contents/MacOS/AgentGuard`, the Info.plist (bundle ID, version, `AGNativeApp`,
-`AGTeamIdentifier`, the applet's privacy usage strings, a folder document type for
-Dock drops) and `Contents/Resources/engine/` (`install.sh`,
-`agent-guard-<V>.tar.gz`, its checksum and `detect.zsh`), runs
-`scripts/compile-icon.zsh` when it exists, signs with the hardened runtime and
-`profiles/opencode/assets/AgentGuard.entitlements`, and runs
-`codesign --verify --strict`. The app is assembled in a scratch folder and copied
-into `--out` only after it is signed and verified. An existing app there is
+`AGTeamIdentifier`, the applet's privacy usage strings and the same text for the
+Desktop, Documents and Downloads folders, a folder document type for Dock drops)
+and `Contents/Resources/engine/` (`install.sh`, `agent-guard-<V>.tar.gz`, its
+checksum and `detect.zsh`), runs `scripts/compile-icon.zsh` when it exists, signs
+with the hardened runtime and `profiles/opencode/assets/AgentGuard.entitlements`,
+and runs `codesign --verify --strict`. The app is assembled in a scratch folder
+and copied into `--out` only after it is signed and verified. An existing app there is
 renamed aside, the new one moved in, and the old one deleted last; if the move
 fails the old one goes back. A backup left by an interrupted run is restored first
 if it left no app at `--out`, and is deleted only after the new app is published. `install.sh` and the archive come from one `release.sh` run

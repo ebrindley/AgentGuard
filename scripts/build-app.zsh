@@ -86,12 +86,13 @@ for f in install.sh "$archive" "$archive.sha256"; do /bin/cp -X "$payload/$f" "$
 
 # Info.plist. The usage strings are the applet's (installer/lib.zsh): macOS shows
 # them in the privacy prompts OpenCode's processes raise, because this app is
-# their responsible process.
+# their responsible process. The three folder keys are only here: adding them to
+# the applet would change its ad hoc signature, and macOS would ask again.
 source "$root/installer/lib.zsh"
 ag_app_usage_text
 usage_text=$REPLY
 ag_app_usage_keys
-usage_keys=($reply)
+usage_keys=($reply NSDesktopFolderUsageDescription NSDocumentsFolderUsageDescription NSDownloadsFolderUsageDescription)
 
 pl=/usr/bin/plutil
 $pl -create xml1 "$plist"
