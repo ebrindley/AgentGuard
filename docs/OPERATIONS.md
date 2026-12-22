@@ -620,7 +620,9 @@ major and, for the app's architecture, an archive address that starts with
 `https://opencode.ai/` and a 64-digit SHA-256. The dialog shows the note above.
 An accepted update runs outside the sandbox, with the progress window and
 output in `~/Agent Guard/last-opencode-update.log`: it downloads the archive
-into a private folder inside the app's parent folder (ten minutes at most),
+into a private folder inside the app's parent folder (ten minutes at most, in up
+to eight attempts that each continue from the bytes already there, and no more
+after three in a row that add nothing),
 checks the SHA-256, unpacks it with `ditto`, requires exactly the app's folder
 name, and verifies the unpacked app (bundle ID, executable name, version,
 Team ID, `codesign --verify --deep --strict` against the installed app's
@@ -630,8 +632,14 @@ launcher reads the app's version again and requires the offered one, reads the
 executable's name again, and probes the bundled CLI as for any desktop launch.
 The updater removes the old app and private folder when it can.
 
-If a verification or the exchange fails, the installed app stays in place and
-the launch stops with the way to update by hand and the log path. The exchange
+If the download, a verification or the exchange fails, the installed app stays in
+place and the launch stops with the way to update by hand and the log path. Only
+an unfinished download in the native app differs: the launcher prints
+`agent-guard-stage: opencode-update-skipped`, adds a line to its own log and opens
+the installed app. For a download that keeps breaking, the `Download attempt`
+lines in the update log give curl's reason; an error such as `bad decrypt` or
+`bad record mac` means bytes were damaged between OpenCode's servers and this Mac,
+so try another network or restart the router. The exchange
 requires support from the app's filesystem. If the launcher is
 interrupted, the installed app is the previous bundle before the exchange or
 the verified new bundle after it. Reopen Agent Guard to use the installed app.

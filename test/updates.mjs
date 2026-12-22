@@ -27,12 +27,20 @@ let tag = 'v2026.11.05', response = 'redirect', answer = 'Later', updateStatus =
 let opencodeReply = '2.4.0', tapReply = '2.4.0', formulaReply = '2.4.0';
 // The desktop update service's reply (a status code for a failure), the archive it serves and the delay before it does.
 let desktopReply = {}, desktopZip = Buffer.alloc(0), desktopDelay = 0;
+// How many bytes each next reply sends before its connection breaks; replies are whole once it is empty.
+let desktopBreaks = [], afterBreak = () => {};
+const desktopRanges = [];
 const server = createServer((req, res) => {
   requests.push(req.url);
   if (req.url.startsWith('/opencode-desktop-update?')) {
     if (typeof desktopReply === 'number') res.writeHead(desktopReply).end(); else res.end(JSON.stringify(desktopReply));
   } else if (req.url.startsWith('/files/')) {
-    setTimeout(() => res.end(desktopZip), desktopDelay);
+    const range = /^bytes=(\d+)-$/.exec(req.headers.range ?? '');
+    const body = desktopZip.subarray(range ? Number(range[1]) : 0);
+    desktopRanges.push(req.headers.range ?? '');
+    res.writeHead(range ? 206 : 200, { 'Content-Length': body.length, ...(range && { 'Content-Range': `bytes ${range[1]}-${desktopZip.length - 1}/${desktopZip.length}` }) });
+    if (desktopBreaks.length) { res.flushHeaders(); res.write(body.subarray(0, desktopBreaks.shift()), () => { res.destroy(); afterBreak(); }); }
+    else setTimeout(() => res.end(body), desktopDelay);
   } else if (req.url.startsWith('/opencode-tap-update?')) {
     res.end(JSON.stringify({ channel: 'latest', name: 'cli', version: tapReply, metadata: { package: 'anomalyco/tap/opencode-v2' } }));
   } else if (req.url === '/opencode-formula') {
@@ -529,6 +537,16 @@ try {
     const code = await run(`app=${quote(appPath)}; mode=gui; fail() { print -r -- "fail $failure_code: $*"; exit 3 }; fail_code() { failure_code=$1; shift; fail "$@" }; ${appMode} AGENT_GUARD_APP_AUTO_UPDATE=1; opencode_desktop_launch_offer`);
     assert.equal(code.status, 3);
     assert.match(code.stdout, /^agent-guard-stage: opencode-update-check\nagent-guard-stage: opencode-update-install\nfail update-failed: the OpenCode update failed and the app was not changed\. /);
+    // A download that did not finish is not a failed check: the installed app opens.
+    publish('2.4.0', {}, { url: base + '/missing.zip' }); const before = installApp();
+    const offer = (extra) => run(`app=${quote(appPath)}; main=AgFakeApp; mode=gui; note() { print -r -- "note $*" }; fail() { print -r -- "fail $*"; exit 3 }; fail_code() { shift; fail "$@" }; ${extra}; opencode_desktop_launch_offer; print -r -- "opens $main"`);
+    const skipped = await offer(`${appMode} AGENT_GUARD_APP_AUTO_UPDATE=1`);
+    assert.equal(skipped.stdout, `agent-guard-stage: opencode-update-check\nagent-guard-stage: opencode-update-install\nagent-guard-stage: opencode-update-skipped\nnote the OpenCode update could not be downloaded, so the installed version opens. Details: ${appLog}\nopens AgFakeApp\n`);
+    unchanged(before);
+    // Outside the native app the operator chose Update, so the launch still ends.
+    answer = 'Update'; ui();
+    assert.match((await offer(':')).stdout, /^fail the OpenCode update failed and the app was not changed\./);
+    unchanged(before);
     // Only a gui launch is app mode.
     publish('2.4.0'); installApp(); answer = 'Later'; ui();
     const t = await run(`${appMode} AGENT_GUARD_APP_AUTO_UPDATE=1; app=${quote(appPath)}; opencode_desktop_offer cli; print -r -- "status $?"`);
@@ -565,6 +583,36 @@ try {
     const r = await desktop(); desktopDelay = 0;
     assert.equal(r.stdout, 'status 2\n', r.stderr);
   });
+  const large = { files: { 'Contents/Resources/payload': randomBytes(1 << 18) } };
+  const attempts = () => readFileSync(appLog, 'utf8').split('\n').filter((line) => line.startsWith('Download attempt '));
+  await check('a download that breaks continues from the bytes it has, and the log names each break', async () => {
+    publish('2.4.0', large); installApp(); desktopRanges.length = 0; desktopBreaks = [100000, 50000];
+    const r = await desktop();
+    assert.equal(r.stdout, 'status 2\n', readFileSync(appLog, 'utf8'));
+    assert.deepEqual(desktopRanges, ['', 'bytes=100000-', 'bytes=150000-']);
+    assert.match(attempts().join('\n'), /^Download attempt 1 stopped at 100000 bytes: curl: \(\d+\) .+\nDownload attempt 2 stopped at 150000 bytes: curl: \(\d+\) .+$/);
+    assert.match(readFileSync(join(appPath, 'Contents/Info.plist'), 'utf8'), /<string>2\.4\.0<\/string>/);
+    assert.deepEqual(readdirSync(appParent), ['OpenCode.app']);
+  });
+  await check('a download stops after three attempts in a row without progress and after eight in all', async () => {
+    for (const [breaks, count] of [[[1000, 0, 0, 0], 4], [Array(9).fill(1000), 8]]) {
+      publish('2.4.0', large); const before = installApp(); desktopBreaks = breaks;
+      const r = await desktop();
+      assert.equal(r.stdout, 'status 1\n'); assert.equal(attempts().length, count);
+      assert.ok(readFileSync(appLog, 'utf8').endsWith('\nOpenCode update stopped: the download failed\n'));
+      unchanged(before);
+    }
+    desktopBreaks = [];
+  });
+  await check('the size limit covers the whole download, not each attempt', async () => {
+    publish('2.4.0', {}, { size: 10 }); const before = installApp(); desktopRanges.length = 0;
+    // The limit is just over 1 MiB. The reply to the resumed request is below it and the file is not.
+    desktopZip = randomBytes(700000); desktopBreaks = [600000]; afterBreak = () => { desktopZip = randomBytes(1500000); };
+    const r = await desktop(); afterBreak = () => {};
+    assert.equal(r.stdout, 'status 1\n'); assert.deepEqual(desktopRanges, ['', 'bytes=600000-']);
+    assert.match(attempts().at(-1), /^Download attempt 2 stopped at 600000 bytes: curl: \(63\)/);
+    unchanged(before);
+  });
   await check('every failed check leaves the installed app as it was and says why in the log', async () => {
     const cases = [
       ['a wrong SHA-256', () => publish('2.4.0', {}, { sha256: '0'.repeat(64) }), /does not match the SHA-256/],
@@ -584,7 +632,7 @@ try {
       const before = installApp(); setup();
       const r = await desktop();
       assert.equal(r.stdout, 'status 1\n', name); assert.doesNotMatch(r.stderr, /updated to/, name);
-      assert.match(readFileSync(appLog, 'utf8'), new RegExp(`^OpenCode update stopped: .*${reason.source}`), name);
+      assert.match(readFileSync(appLog, 'utf8'), new RegExp(`(^|\\n)OpenCode update stopped: .*${reason.source}`), name);
       unchanged(before, name);
     }
   });

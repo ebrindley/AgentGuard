@@ -86,12 +86,15 @@ for f in install.sh "$archive" "$archive.sha256"; do /bin/cp -X "$payload/$f" "$
 
 # Info.plist. The usage strings are the applet's (installer/lib.zsh): macOS shows
 # them in the privacy prompts OpenCode's processes raise, because this app is
-# their responsible process.
+# their responsible process. The three folder keys are only here: adding them to
+# the applet would change its ad hoc signature, and macOS would ask again. Their
+# text names Setup too, whose search for projects can follow a link into them.
 source "$root/installer/lib.zsh"
 ag_app_usage_text
 usage_text=$REPLY
 ag_app_usage_keys
 usage_keys=($reply)
+folder_text="OpenCode asked for this while running inside Agent Guard, or Agent Guard's Setup is looking for your projects."
 
 pl=/usr/bin/plutil
 $pl -create xml1 "$plist"
@@ -113,6 +116,7 @@ ins NSPrincipalClass -string NSApplication
 ins AGNativeApp -bool true
 ins AGTeamIdentifier -string "$team"
 for k in $usage_keys; do ins "$k" -string "$usage_text"; done
+for k in Desktop Documents Downloads; do ins "NS${k}FolderUsageDescription" -string "$folder_text"; done
 # A folder dropped on the Dock icon opens OpenCode on it, as the applet did.
 $pl -insert CFBundleDocumentTypes -json '[{"CFBundleTypeName":"Folder","CFBundleTypeRole":"Viewer","LSHandlerRank":"None","LSItemContentTypes":["public.folder"]}]' "$plist"
 

@@ -635,6 +635,7 @@ try {
         fs.appendFileSync(lookups, req.url + "\\n")
         if (req.url.startsWith("/opencode-desktop-update")) res.end(fs.readFileSync(desktopFeed))
         else if (req.url.startsWith("/files/")) res.end(fs.readFileSync(desktopZip))
+        else if (req.url === "/missing.zip") res.writeHead(404).end()
         else res.end(JSON.stringify({ channel: "latest", name: "cli", version: fs.readFileSync(reply, "utf8").trim() }))
       }).listen(0, "127.0.0.1", function () { console.log(this.address().port) })
     `, lookups, reply, desktopFeed, desktopZip], { stdio: ["ignore", "pipe", "inherit"] })
@@ -887,6 +888,17 @@ app=\${0%/*/*/*}
         assert.equal(existsSync(shown), false)
         assert.equal(r.stderr, "")
         console.log("ok launch gui in the native app prints its stages, installs the app update only when told to and shows no dialog")
+
+        // An update whose download does not finish opens the installed app.
+        before = install(); publish("2.4.0", {}, { url: `${base}/missing.zip` }); arrange("Update"); rmSync(called, { force: true })
+        r = launch(null, ["gui"], { ...appEnv, AGENT_GUARD_APP_AUTO_UPDATE: "1" })
+        assert.equal(r.status, 0, r.stderr)
+        assert.deepEqual(stages(r), ["agent-guard-stage: opencode-found", "agent-guard-stage: opencode-update-check", "agent-guard-stage: opencode-update-install", "agent-guard-stage: opencode-update-skipped", "agent-guard-stage: opening"])
+        assert.deepEqual(recorded(), ["old", "1"])
+        assert.deepEqual(snapshot(app), before)
+        assert.equal(existsSync(called), false)
+        assert.ok(readFileSync(log, "utf8").includes("\nthe OpenCode update could not be downloaded, so the installed version opens. Details: "))
+        console.log("ok launch gui in the native app opens the installed app when the update cannot be downloaded")
 
         // A failed update, an unusable app and a running app end with one coded line and no dialog.
         before = install(); publish("2.4.0", {}, { sha256: "0".repeat(64) }); arrange("Update"); rmSync(called, { force: true })

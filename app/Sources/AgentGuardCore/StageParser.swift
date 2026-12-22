@@ -56,6 +56,7 @@ public enum StageParser {
         case "opencode-found": return "Found OpenCode"
         case "opencode-update-check": return "Checked for OpenCode updates"
         case "opencode-update-install": return "Installing the OpenCode update"
+        case "opencode-update-skipped": return "Skipped the OpenCode update"
         case "opening": return "Opening OpenCode"
         default:
             let words = id.replacingOccurrences(of: "-", with: " ").replacingOccurrences(of: "_", with: " ")

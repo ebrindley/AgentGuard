@@ -40,6 +40,7 @@ import Testing
 
     @Test func labels() {
         #expect(StageParser.label(forStage: "opening") == "Opening OpenCode")
+        #expect(StageParser.label(forStage: "opencode-update-skipped") == "Skipped the OpenCode update")
         #expect(StageParser.label(forStage: "selftest") == "Confirming configuration")
         #expect(StageParser.label(forStage: "install-files") == "Install files")
         #expect(StageParser.label(forStage: "assemble") == "Installing Agent Guard")

@@ -18,14 +18,55 @@ ag_update_same_major() {
   [[ ${${1#v}%%.*} == ${${2#v}%%.*} ]]
 }
 
-# The only network transport of a release lookup: HTTPS only, two seconds in
-# all. URL, then any extra curl options (for example -o /dev/null -w ...); the
-# reply is on stdout. Nothing is downloaded for execution.
-ag_update_fetch() {
+# URL, then curl options: the only network transport here, HTTPS only. Errors go
+# to stderr.
+ag_update_curl() {
   local -a curl_proto=(--proto '=https' --proto-redir '=https')
   local url=$1
   shift
-  /usr/bin/curl -q -fsS $curl_proto --connect-timeout 2 --max-time 2 "$@" -- "$url" 2>/dev/null
+  /usr/bin/curl -q -fsS $curl_proto "$@" -- "$url"
+}
+
+# A release lookup, two seconds in all and silent. URL, then any extra curl
+# options (for example -o /dev/null -w ...); the reply is on stdout. Nothing is
+# downloaded for execution.
+ag_update_fetch() {
+  ag_update_curl "$@" --connect-timeout 2 --max-time 2 2>/dev/null
+}
+
+# URL FILE LIMIT: downloads URL into FILE, which must not exist yet, and gives up
+# when it would pass LIMIT bytes. A connection that breaks is resumed after the
+# bytes already in FILE: at most eight attempts and ten minutes in all, and no
+# more after three in a row that added nothing. Each failed attempt is one line on
+# stderr. The caller checks the file's digest, which also covers a file that
+# changed on the server between attempts.
+ag_update_download() {
+  local url=$1 file=$2 reason
+  integer limit=$3 attempt have=0 before left stuck=0 rc deadline=$(( SECONDS + 600 ))
+  local -a size
+  zmodload -F zsh/stat b:zstat || return 1
+  for attempt in {1..8}; do
+    left=$(( deadline - SECONDS )) before=$have rc=0
+    (( left > 0 )) || { print -ru2 -- 'Download stopped after ten minutes.'; return 1 }
+    # curl counts only the bytes of this attempt against --max-filesize.
+    reason=$(ag_update_curl "$url" -C - -o "$file" --connect-timeout 10 --speed-limit 1024 --speed-time 30 \
+      --max-time $left --max-filesize $(( limit - have )) 2>&1) || rc=$?
+    (( rc )) || return 0
+    size=()
+    zstat -A size +size -- "$file" 2>/dev/null || true
+    have=${size[1]:-0}
+    print -ru2 -- "Download attempt $attempt stopped at $have bytes: ${${reason:-curl exit $rc}//$'\n'/ }"
+    # Name lookup, connecting, a short transfer, a timeout, TLS, an empty reply,
+    # sending, receiving and an HTTP/2 stream. Any other error would repeat.
+    [[ $rc == (6|7|18|28|35|52|55|56|92) ]] && (( have < limit )) || return 1
+    if (( have > before )); then
+      stuck=0
+    else
+      (( ++stuck < 3 )) || return 1
+      /bin/sleep $stuck
+    fi
+  done
+  return 1
 }
 
 # LOOKUP [same-major]. A lookup function sets reply=(installed offered) and

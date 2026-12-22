@@ -277,13 +277,17 @@ opencode_desktop_stop() {
   return 1
 }
 
+# Set to 1 when the last run stopped because its download did not finish, before
+# anything was unpacked or checked.
+integer opencode_desktop_undelivered=0
+
 # STAGING: downloads the archive the lookup found into STAGING and checks its
 # SHA-256. The size limit stops a download far larger than the service said.
 opencode_desktop_download() {
   local zip=$1/update.zip sum
   local url=$opencode_desktop_asset[1] sha=$opencode_desktop_asset[2] size=$opencode_desktop_asset[3]
-  ag_update_fetch "$url" -o "$zip" --max-time 600 --max-filesize $(( size + size / 10 + 1048576 )) ||
-    { opencode_desktop_stop 'the download failed'; return }
+  ag_update_download "$url" "$zip" $(( size + size / 10 + 1048576 )) ||
+    { opencode_desktop_undelivered=1; opencode_desktop_stop 'the download failed'; return }
   sum=$(/usr/bin/shasum -a 256 < "$zip" 2>/dev/null) || { opencode_desktop_stop 'cannot read the download'; return }
   sum=${sum%% *}
   [[ ${(L)sum} == "$sha" ]] || opencode_desktop_stop 'the download does not match the SHA-256 the update service gave'
@@ -345,6 +349,7 @@ JXA
 # old app takes the staged app's place. A failed cleanup does not fail the update.
 opencode_desktop_run() {
   local staging rc=0
+  opencode_desktop_undelivered=0
   staging=$(/usr/bin/mktemp -d "${app:h}/.opencode-update.XXXXXXXX" 2>/dev/null) ||
     { opencode_desktop_stop "cannot create a staging folder in ${app:h}"; return }
   {
@@ -368,13 +373,19 @@ opencode_desktop_offer() {
 # ARG...: the launcher's offer for the app, after Agent Guard's own, in gui mode
 # with the nesting probe passed. A declined, failed or unanswered check leaves
 # the launch as it was; an accepted update that failed, or that did not install
-# the offered version, ends it. On return app and main describe the bundle that
-# starts.
+# the offered version, ends it. In the native app, which has no way to decline, a
+# download that did not finish leaves the launch as it was too. On return app and
+# main describe the bundle that starts.
 opencode_desktop_launch_offer() {
   local rc=0 offered found
   opencode_desktop_offer "$mode" "$@" || rc=$?
   case $rc in
     (1)
+      if (( opencode_desktop_undelivered )) && ag_app_mode "$mode"; then
+        ag_app_stage "$mode" opencode-update-skipped
+        note "the OpenCode update could not be downloaded, so the installed version opens. Details: $(opencode_update_log)"
+        return 0
+      fi
       opencode_hand_route app
       fail_code update-failed "the OpenCode update failed and the app was not changed. To update by hand, $REPLY. Details: $(opencode_update_log)"
       ;;
