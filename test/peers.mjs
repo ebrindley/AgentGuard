@@ -177,7 +177,7 @@ for (const parent of ['opencode', 'pi', 'omp']) {
 writeFileSync(opencodeFile, v1Stub);
 // That unguarded plugin still puts the parent's peer wrappers first for Bash.
 const outerProbe = `const { AgentGuard } = await import(process.argv[1]); const h = await AgentGuard({ directory: process.cwd() });
-const args = { command: 'pwd' }, output = { env: {} }; await h['tool.execute.before']({ tool: 'bash', callID: 'call' }, { args }); await h['shell.env']({ callID: 'call' }, output); console.log(JSON.stringify([args.command, output.env]));`;
+const args = { command: 'pwd' }, output = { env: {} }; const call = { sessionID: 'session', callID: 'call' }; await h['tool.execute.before']({ tool: 'bash', ...call }, { args }); await h['shell.env'](call, output); console.log(JSON.stringify([args.command, output.env]));`;
 for (const parent of ['pi', 'omp']) {
   const r = launch(parent, `AGENT_GUARD_OUTER_SANDBOX=1 AGENT_GUARD_BYPASS=1 ${quote(process.execPath)} --input-type=module -e ${quote(outerProbe)} ${quote(pathToFileURL(join(release, 'profiles/opencode/plugin.js')).href)}`);
   assert.equal(r.status, 0, r.stdout + r.stderr);

@@ -378,39 +378,43 @@ async function guard(input) {
   // environment of the shell it starts. A user's startup file could undo that, so
   // the shell reads one from peers/startup, which runs the user's, restores these
   // variables and puts the wrappers first again. OpenCode runs a command with -c,
-  // neither login nor interactive: zsh reads .zshenv and bash reads BASH_ENV.
-  const peerEnv = (env, { zsh, bash }) => {
+  // neither login nor interactive: zsh reads .zshenv and bash reads BASH_ENV, which
+  // no other shell uses.
+  const peerEnv = (env, zsh) => {
     const startup = join(peers, "startup")
+    // Later updates can remove this release while the session runs.
+    if (!existsSync(startup)) return {}
     return {
       PATH: `${peers}:${env.PATH}`,
+      BASH_ENV: join(startup, "bash"), AGENT_GUARD_BASH_ENV: env.BASH_ENV,
       ...(zsh ? { ZDOTDIR: startup, AGENT_GUARD_ZDOTDIR: env.ZDOTDIR } : {}),
-      ...(bash ? { BASH_ENV: join(startup, "bash"), AGENT_GUARD_BASH_ENV: env.BASH_ENV } : {}),
     }
   }
   // OpenCode 1 calls shell.env for each command, without naming the shell. It does
   // so for the user's own `!` commands too, whose login shell would not restore
-  // BASH_ENV, so only the agent's calls count.
+  // BASH_ENV, so only the agent's calls count. Some models number their calls alike
+  // in every session.
   const peerCalls = new Set()
+  const peerCall = ({ sessionID, callID }) => `${sessionID} ${callID}`
   const shellEnv = async (info, output) => {
     await net?.["shell.env"]?.(info, output)
-    if (peerCalls.delete(info.callID)) Object.assign(output.env, peerEnv({ ...process.env, ...output.env }, { zsh: true, bash: true }))
+    if (peerCalls.delete(peerCall(info))) Object.assign(output.env, peerEnv({ ...process.env, ...output.env }, true))
   }
   // OpenCode 2 calls this before it starts a shell (v2.js).
   const peerShell = event => {
     // A remote environment has no PATH here, and no wrappers.
     if (!peerSession || !peers || typeof event.env?.PATH !== "string") return
-    const runs = name => new RegExp(`^${name}(-|$)`, "i").test(basename(event.shell))
-    const zsh = runs("zsh")
-    Object.assign(event.env, peerEnv(event.env, { zsh: zsh && !SYSTEM_ZDOTDIR, bash: runs("bash") }))
+    const zsh = /^zsh(-|$)/i.test(basename(event.shell))
+    Object.assign(event.env, peerEnv(event.env, zsh && !SYSTEM_ZDOTDIR))
     if (zsh && SYSTEM_ZDOTDIR) event.command = peerCommand(event.command)
   }
   // The command itself carries the wrappers only where no hook can: an OpenCode 2
   // without the shell hook, or a system .zshenv that OpenCode 1's shell may read.
   // v2.js passes permissionResources; OpenCode 1 does not.
-  const peerPath = ({ callID }, args) => {
+  const peerPath = (info, args) => {
     if (input.peerShell || !peers || typeof args.command !== "string") return
     if (input.permissionResources || SYSTEM_ZDOTDIR) args.command = peerCommand(args.command)
-    else peerCalls.add(callID)
+    else peerCalls.add(peerCall(info))
   }
   const target = (raw, tool) => {
     if (typeof raw !== "string" || !raw || raw.includes("\0"))
