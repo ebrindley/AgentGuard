@@ -340,11 +340,10 @@ OpenCode's code come from reading its bundle, not from running it.
   app is older than the tap's version (`Cask#outdated_version`), unless
   `HOMEBREW_NO_UPGRADE_AUTO_UPDATES_CASKS` is set. The other route is the
   download from opencode.ai.
-- Browser links cannot open from the sandbox. In OpenCode 2.2.5, Console
-  sign-in offers **Copy sign-in link**. Paste that link into your browser.
-  Other browser sign-ins, including ChatGPT and legacy Codex browser login,
-  do not expose the URL in Desktop. Use `opencode auth login` or `/connect`
-  in a guarded terminal to obtain it, then complete authorization in your
+- Browser links cannot open from the sandbox, so OpenCode's own **Open browser**
+  buttons do nothing. Use the [commands Agent Guard adds](#browser-handoff). For
+  a sign-in they do not cover, use `opencode auth login` or `/connect` in a
+  guarded terminal to obtain the URL, then complete authorization in your
   browser. Device-code methods show a copyable code; the terminal also shows
   the verification URL. API-key methods need no browser handoff.
   Quit and reopen OpenCode through Agent Guard after connecting in another
@@ -368,20 +367,28 @@ launcher-owned helper. The desktop and backend still cannot call Launch
 Services directly. The helper selects the default HTTPS application at launch;
 requests cannot select another application, pass launch arguments, or open files.
 
-In OpenCode 2.2.5, use the command palette and choose **Connect ChatGPT through
+In OpenCode Desktop, open the command palette and choose **Connect ChatGPT through
 Agent Guard**, **Connect OpenCode through Agent Guard**, or **Sign in Claude Code
-through Agent Guard**. These are new commands; the vendor's existing browser
-buttons still use the denied native opener. ChatGPT and OpenCode Console use
-their existing backend authentication APIs. The command shows completion or an
-error and offers cancellation while waiting. OpenCode Go's API-key methods need
-no browser handoff.
+through Agent Guard**. Agent Guard adds these commands with a plugin; OpenCode's
+own **Open browser** buttons still use the denied native opener and do nothing.
+ChatGPT and OpenCode Console use their existing backend authentication APIs. The
+command shows completion or an error and offers cancellation while waiting; a
+command chosen again replaces the sign-in it started before. OpenCode Go's
+API-key methods need no browser handoff.
 
-If these commands are missing, the launch continued without the handoff.
-`~/Agent Guard/last-launch-opencode.log` then has a line starting
+OpenCode 2.6.4 and later ask once whether to enable the **Agent Guard sign-in**
+plugin, and again only when an Agent Guard release changes it. It asks for one
+permission, calling its own part in OpenCode's server. Choose Enable to get the
+commands. After Later, turn it on in Settings, Extensions, Plugins. OpenCode 2.6.0
+to 2.6.3 cannot run this plugin; update the app. Versions before 2.6 load the
+older plugin and do not ask.
+
+If the plugin is on and these commands are missing, the launch continued without
+the handoff. `~/Agent Guard/last-launch-opencode.log` then has a line starting
 `browser handoff unavailable:` that gives the reason.
 
 Claude's command starts `claude auth login --claudeai` in a terminal supplied by
-the plugin, inside the existing desktop sandbox. It uses the shared Claude Code
+the plugin, inside the existing sandbox. It uses the shared Claude Code
 account, not an Anthropic API key. The helper forwards its browser request;
 credential saving and refresh retain their existing restrictions. This change
 does not attest complete Claude sign-in or credential persistence. If credential

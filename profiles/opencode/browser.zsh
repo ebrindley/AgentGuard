@@ -10,7 +10,7 @@ opencode_browser_cli_requested() {
 }
 
 opencode_browser_start() {
-  local browser_path entry browser_path_env=$PATH config
+  local browser_path entry browser_path_env=$PATH config plugin
   opencode_browser_pid= opencode_browser_dir=
   browser_path=$(/usr/bin/osascript -l JavaScript "$profile_dir/browser/default-browser.js" 2>/dev/null) || {
     note 'browser handoff unavailable: no default HTTPS browser'; return 0
@@ -53,8 +53,11 @@ opencode_browser_start() {
   (( $#opencode_host_env )) || opencode_host_env=(/usr/bin/env)
   opencode_host_env+=("AGENT_GUARD_BROWSER_SOCKET=$socket" "PATH=$PATH" "BROWSER=$BROWSER")
   if [[ $mode == gui ]]; then
+    # OpenCode 2.6 replaced the Electron app and refuses its plugin format.
+    plugin="$profile_dir/browser"
+    older "${opencode_version:-}" 2.6 || plugin+=/desktop
     config=${OPENCODE_CONFIG_CONTENT:-'{}'}
-    config=$(/usr/bin/jq -ce --arg plugin "$profile_dir/browser" '
+    config=$(/usr/bin/jq -ce --arg plugin "$plugin" '
       if type != "object" then error("expected configuration object") else . end |
       .plugins = (.plugins // []) |
       if (.plugins | type) != "array" then error("expected plugin array") else . end |

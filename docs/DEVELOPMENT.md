@@ -9,15 +9,20 @@ and homes described below. For installed checks, see
 
 `node test/browser.mjs` checks the browser helper's provider URL policy, framing,
 fixed application target, a real Seatbelt caller with direct `open` denied, GUI
-IPC, a dummy Claude CLI with a terminal, configuration preservation and helper
-cleanup. All browser invocations are captured by a fixture executable; no
+IPC, a dummy Claude CLI with a terminal, the window half of the plugin for
+OpenCode 2.6, configuration preservation and helper cleanup. All browser invocations are captured by a fixture executable; no
 credentials or real provider login are used. It requires Node 24 and an
 unguarded parent for the Seatbelt probe.
 
-`node test/browser-native.mjs` additionally checks that OpenCode 2.2.5 loads the
-local GUI plugin package and serves its commands through the native plugin API.
-`AG_TEST_OPENCODE` selects the CLI. It uses an isolated home and project and does
-not open the renderer or authenticate an account. The required gate and the
+`node test/browser-native.mjs` additionally checks that an installed OpenCode 2.6
+server loads `profiles/opencode/browser/desktop` and runs its sign-ins: the page
+opened through the real shim and helper, completion, replacement, cancellation
+and refusal, with a stand-in provider and Claude CLI. `AG_TEST_OPENCODE` selects
+the CLI. It uses an isolated home and project and does not open the desktop
+window or authenticate an account. To check the window half in the real app, run
+the app's executable in an isolated home with `--plugin-dir
+profiles/opencode/browser/desktop/gui --plugin-index`, which lists its commands;
+that starts a background service in that home, which you must stop. The required gate and the
 full matrix run `test/browser.mjs`; the version-specific native fixture is an
 explicit development test that no workflow runs.
 

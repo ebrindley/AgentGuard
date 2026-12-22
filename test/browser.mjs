@@ -223,17 +223,60 @@ for (const settleOld of [
 }
 console.log('ok GUI OAuth retries ignore status and cancel actions from cancelled attempts')
 
+// The window half of the plugin for OpenCode 2.6 and later, against stand-ins for
+// the services it uses. test/browser-native.mjs runs the server half in OpenCode.
+async function runWindow(kind, replies, { press } = {}) {
+  const commands = [], toasts = [], calls = []
+  const services = {
+    Servers: { Current: () => 'local' },
+    Server: { RpcAsync: async (rpc, method, input, target) => {
+      calls.push([rpc, method, { ...input }, { ...target }])
+      const reply = method === 'cancel' ? {} : replies.shift()
+      return reply instanceof Error ? { ok: false, error: reply.message } : { ok: true, json: { output: reply } }
+    } },
+    Toast: {
+      Show(spec) { toasts.push(spec); return { Update: spec => { toasts.push(spec); if (press) spec.actions[0].run() }, Dismiss: () => toasts.push('dismissed') } },
+      Success: title => toasts.push({ title, variant: 'success' }), Error: (title, description) => toasts.push({ title, description, variant: 'error' }),
+    },
+  }
+  const context = { module: { exports: {} }, require: () => ({ defineWindow: setup => setup }), task: { wait: async () => {}, spawn: run => run() } }
+  vm.runInNewContext(readFileSync(join(source, 'desktop/gui/init.js'), 'utf8'), context)
+  context.module.exports({ GetService: name => services[name], AddCommand: command => commands.push(command) })
+  assert.deepEqual(commands.map(command => command.id), ['connect-openai', 'connect-opencode', 'connect-claude'])
+  await commands.find(command => command.id === `connect-${kind}`).run()
+  return { toasts, calls }
+}
+const started = { id: 'attempt', directory: '/fixture' }
+{
+  const { toasts, calls } = await runWindow('openai', [started, { state: 'opening' }, { state: 'waiting' }, { state: 'waiting' }, { state: 'complete' }])
+  assert.deepEqual(calls[0], ['agent-guard-browser', 'start', { kind: 'openai' }, { server: 'local' }])
+  assert.deepEqual(calls[1], ['agent-guard-browser', 'status', { id: 'attempt' }, { server: 'local', directory: '/fixture' }])
+  assert.deepEqual(toasts.map(toast => toast.title ?? toast), ['Opening sign-in in your browser…', 'Complete sign-in in your browser', 'Provider connected', 'dismissed'])
+}
+{
+  const { toasts, calls } = await runWindow('claude', [started, { state: 'waiting' }, { state: 'cancelled' }], { press: true })
+  assert.ok(calls.some(([, method, input]) => method === 'cancel' && input.id === 'attempt'))
+  assert.equal(toasts.some(toast => ['success', 'error'].includes(toast.variant)), false)
+}
+for (const [replies, wanted] of [
+  [[new Error('RPC is unavailable: agent-guard-browser')], 'RPC is unavailable: agent-guard-browser'],
+  [[started, { state: 'failed', message: 'refused' }], 'refused'],
+]) assert.equal((await runWindow('opencode', replies)).toasts.find(toast => toast.variant === 'error').description, wanted)
+console.log('ok window half: progress, completion, cancel, refusal and a server without the plugin')
+
 const lifecycle = join(run, 'browser.zsh')
 writeFileSync(lifecycle, readFileSync(join(source, '../browser.zsh'), 'utf8')
   .replace('/usr/bin/osascript -l JavaScript "$profile_dir/browser/default-browser.js"', `/usr/bin/printf %s ${quote(app)}`))
 mkdirSync(join(run, 'engine/state'), { recursive: true })
-for (const inlineConfig of [undefined, '', '{"plugins":["existing"],"theme":"preserved"}']) {
+for (const [version, inlineConfig] of [['2.6.7', undefined], ['2.6.0-beta.1', ''], ['2.5.9', ''], ['2.6.7', '{"plugins":["existing"],"theme":"preserved"}']]) {
+  const plugin = join(source, version === '2.5.9' ? '' : 'desktop')
   const env = { PATH: '/usr/bin:/bin' }
   if (inlineConfig !== undefined) env.OPENCODE_CONFIG_CONTENT = inlineConfig
   const result = spawnSync('/bin/zsh', ['-fc', `
   setopt err_exit no_unset pipe_fail
   source "$1"
-  engine=$2 profile_dir=$3 mode=gui
+  source "$3/../../engine/updates.zsh"
+  engine=$2 profile_dir=$3 opencode_version=$4 mode=gui
   opencode_host_env=(/usr/bin/env PATH=/usr/bin:/bin)
   note() { print -ru2 -- "$*"; }
   fail() { print -ru2 -- "$*"; exit 1; }
@@ -246,7 +289,7 @@ for (const inlineConfig of [undefined, '', '{"plugins":["existing"],"theme":"pre
   done
   opencode_browser_stop
   [[ ! -e $saved ]]
-`, 'browser', lifecycle, join(run, 'engine'), join(source, '..')], {
+`, 'browser', lifecycle, join(run, 'engine'), join(source, '..'), version], {
   env,
   encoding: 'utf8', timeout: 10000,
 })
@@ -254,12 +297,12 @@ for (const inlineConfig of [undefined, '', '{"plugins":["existing"],"theme":"pre
   const config = JSON.parse(result.stdout)
   if (inlineConfig) {
     assert.equal(config.theme, 'preserved')
-    assert.deepEqual(config.plugins, ['existing', join(source, '..', 'browser')])
+    assert.deepEqual(config.plugins, ['existing', plugin])
   } else {
-    assert.deepEqual(config, { plugins: [join(source, '..', 'browser')] })
+    assert.deepEqual(config, { plugins: [plugin] })
   }
 }
-console.log('ok launcher: helper readiness, protected shim path, config preservation and cleanup')
+console.log('ok launcher: helper readiness, protected shim path, plugin for the OpenCode version, config preservation and cleanup')
 
 for (const [args, wanted] of [
   [[], 0], [['/some/project'], 0], [['--model', 'fixture/model', '/some/project'], 0],
