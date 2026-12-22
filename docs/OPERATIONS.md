@@ -186,12 +186,22 @@ runtime health, effective permissions or desktop approval mode.
 
 ### Command display
 
-Repeated handling removes only exact Guard-generated leading PATH prefixes,
-including copied prefixes from older releases, then adds the current prefix
-once. User-written shell setup remains, and peer wrappers take precedence after
-shell startup. OpenCode still displays the executed `input.command`. A separate
-short display label with expanded execution details requires upstream renderer
-support; this source change does not claim that UI feature.
+On OpenCode 2, commands keep the agent's own text in shell notices, the
+running-shell list and copied commands. As each shell starts, Agent Guard puts
+the peer wrappers first on `PATH` through OpenCode's shell hook. For zsh it
+passes a `ZDOTDIR` whose `.zshenv` runs yours, restores your `ZDOTDIR` and then
+adds the wrappers. Commands you run with `!` and OpenCode automations use the
+wrappers too.
+
+Four cases still add an `export PATH` line above the command: OpenCode 1, an
+OpenCode 2 without that shell hook, an `/etc/zshenv` that mentions `ZDOTDIR`, and
+bash with `BASH_ENV` set. OpenCode drops the line from automations, so in the last
+two cases a startup file can put the native CLIs first there. Agent Guard removes
+only its own exact leading lines, including those copied from older releases, and
+leaves other shell setup alone. Notices recorded before this change keep the line.
+
+A shell started inside a command, such as `zsh -c`, reads `~/.zshenv` again, and
+that file can put the native CLIs first.
 
 ## Requirements
 

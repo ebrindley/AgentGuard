@@ -28,10 +28,20 @@ export async function setup(context, guard) {
       })
     }
   } catch { confirm = undefined }
-  const hooks = await guard({
+  // With this hook the guard puts the peer wrappers first as a shell starts;
+  // without it, in the text of each command.
+  let hooks, peerShell = false
+  try {
+    if (typeof context.shell?.hook === "function") {
+      await context.shell.hook("create.before", event => { hooks?.["shell.create.before"]?.(event) })
+      peerShell = true
+    }
+  } catch {}
+  hooks = await guard({
     directory,
     worktree,
     confirm,
+    peerShell,
     permissionResources: {
       planningEdit: join(homedir(), ".opencode/plan/probe.md"),
       requested({ directory, full, external }) {

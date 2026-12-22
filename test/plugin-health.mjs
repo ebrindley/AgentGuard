@@ -37,8 +37,9 @@ const state = join(engine, 'state');
 const checker = join(state, 'opencode/checker');
 const logs = join(home, '.cc-safety-net/logs');
 const marker = 'PRIVATE-MARKER-do-not-export';
-for (const dir of [directory, checker, logs, join(release, 'profiles/opencode'), join(release, 'vendor/cc-safety-net/dist'), join(release, 'peers')])
+for (const dir of [directory, checker, logs, join(release, 'profiles/opencode'), join(release, 'vendor/cc-safety-net/dist'), join(release, 'peers/startup')])
   fs.mkdirSync(dir, { recursive: true });
+fs.writeFileSync(join(release, 'peers/startup/.zshenv'), '');
 fs.writeFileSync(join(release, 'package.json'), '{"type":"module"}');
 fs.writeFileSync(join(release, 'RELEASE'), '1.0.0-fixture\n');
 fs.writeFileSync(join(release, 'VERSION'), name === 'unsafe-version' ? marker + '\n' : name === 'updated' ? '1.0.0.1\n' : '1.0.0\n');
@@ -94,6 +95,13 @@ fs.openSync = (path, ...args) => {
   }
   return open(path, ...args);
 };
+// native-app-off stands for a Mac whose /etc/zshenv sets ZDOTDIR.
+const readFile = fs.readFileSync;
+fs.readFileSync = (path, ...args) => {
+  if (path !== '/etc/zshenv') return readFile(path, ...args);
+  if (name === 'native-app-off') return 'export ZDOTDIR="$HOME/.config/zsh"\n';
+  throw Object.assign(new Error(marker), { code: 'ENOENT' });
+};
 const realpath = fs.realpathSync;
 fs.realpathSync = (path, ...args) => {
   if (typeof path === 'string' && ([denied, unrelated, protectedFile, credentialFile].some(prefix => path.startsWith(prefix)) || path === envFile)) {
@@ -105,7 +113,7 @@ fs.realpathSync = (path, ...args) => {
 };
 syncBuiltinESMExports();
 const { AgentGuard, default: definition } = await import(pathToFileURL(join(release, 'profiles/opencode/plugin.js')).href);
-let hooks;
+let hooks, startShell;
 if (host === 'v2') {
   const tools = {}, rpc = {};
   let execute, finished;
@@ -127,6 +135,8 @@ if (host === 'v2') {
       hook: async (name, callback) => { assert.ok(['execute.before', 'execute.after'].includes(name)); if (name === 'execute.before') execute = callback; else finished = callback; },
       transform: async callback => callback({ add: tool => { tools[tool.name] = tool; } }),
     },
+    // unsafe-version stands for a host without the shell hook.
+    ...(name === 'unsafe-version' ? {} : { shell: { hook: async (name, callback) => { assert.equal(name, 'create.before'); startShell = callback; } } }),
     rpc: { register: async (_definition, handlers) => Object.assign(rpc, handlers) },
   });
   hooks = {
@@ -188,7 +198,17 @@ if (name === 'updated') {
 }
 if (name === 'unsafe-version') assert.equal(health.releases.version, null);
 if (ready) {
-  await before({ tool: 'bash' }, { args: { command: 'pwd' } });
+  assert.equal(Boolean(startShell), host === 'v2' && name !== 'unsafe-version', 'the shell hook is registered where the host has it');
+  const shell = { command: 'pwd' }, wrappers = join(release, 'peers'), line = `export PATH='${wrappers}':$PATH\n`;
+  await before({ tool: 'bash' }, { args: shell });
+  assert.equal(shell.command, startShell ? 'pwd' : line + 'pwd', 'the command carries the wrappers only without the shell hook');
+  if (startShell) {
+    const event = { command: 'pwd', shell: '/bin/zsh', env: { PATH: '/usr/bin', ZDOTDIR: '/user' } };
+    await startShell(event);
+    const system = name === 'native-app-off';
+    assert.equal(event.command, system ? line + 'pwd' : 'pwd');
+    assert.deepEqual(event.env, { PATH: `${wrappers}:/usr/bin`, ...(system ? { ZDOTDIR: '/user' } : { ZDOTDIR: join(wrappers, 'startup'), AGENT_GUARD_ZDOTDIR: '/user' }) });
+  }
   // A Seatbelt denial in a shell command's output gets the sandbox note, once.
   const after = hooks['tool.execute.after'];
   const denial = { output: 'touch: /x: Operation not permitted' };

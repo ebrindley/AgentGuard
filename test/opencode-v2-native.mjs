@@ -36,6 +36,8 @@ for (const mode of selected) {
   writeFileSync(launch, readFileSync(launch, "utf8").replace('if [[ $mode == gui ]]; then', 'if false; then'))
   symlinkSync(join(release, "profiles/opencode/plugin.js"), join(config, "plugins/agent-guard.js"))
   writeFileSync(join(home, "fakebin/opencode"), `#!/bin/sh\nexec ${quote(cli)} "$@"\n`, { mode: 0o755 })
+  // Shell startup puts the native CLI ahead of the session's wrappers.
+  writeFileSync(join(home, ".zshenv"), 'path=("$HOME/fakebin" $path)\n')
   writeFileSync(join(home, "Agent Guard/Guard List.txt"), `ALLOW\n${home}/Projects\nREAD ONLY\n${readonly}\nDENY\n${denied}\n`)
   writeFileSync(join(denied, "secret.txt"), "DENIED-FIXTURE-CONTENT")
   const calls = [
@@ -49,6 +51,7 @@ for (const mode of selected) {
     ["agent_guard_permissions", {}],
     // Seatbelt refuses ps, which is setuid, under any profile.
     ["shell", { command: "ps -p 1", workdir: project }],
+    ["shell", { command: "command -v opencode; print -r -- \"ran: $ZSH_EXECUTION_STRING\"", workdir: project }],
   ]
   let index = 0
   const requests = []
@@ -377,6 +380,8 @@ for (const mode of selected) {
     const responses = JSON.stringify(messages)
     assert.match(messages.find(message => message.tool_call_id === "fixture-4")?.content ?? "", /Agent Guard:.*is under READ ONLY/)
     assert.match(messages.find(message => message.tool_call_id === "fixture-9")?.content ?? "", /operation not permitted: ps[\s\S]*Agent Guard: this session runs in Agent Guard's sandbox/)
+    assert.ok(messages.find(message => message.tool_call_id === "fixture-10")?.content.includes(join(release, "peers/opencode")), "the wrapper must come first in the host's shell")
+    assert.match(messages.find(message => message.tool_call_id === "fixture-10")?.content ?? "", /ran: command -v opencode;/, "the host must run the command as the agent wrote it")
     assert.match(responses, /Remove or narrow that entry/)
     assert.match(responses, /DENY list/)
     assert.match(responses, /git reset --hard/)

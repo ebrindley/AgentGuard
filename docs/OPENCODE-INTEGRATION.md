@@ -1,7 +1,7 @@
 # OpenCode integration requests
 
 Agent Guard can normalize its command prelude, preserve agent roles and explain
-the host-resolved permission arrays. Three improvements need a supported host
+the host-resolved permission arrays. These improvements need a supported host
 contract. These are proposals for upstream coordination; no upstream issue or
 pull request has been submitted from this workstream.
 
@@ -29,13 +29,13 @@ candidates; it cannot establish a file/line from an identical resolved value.
 
 ## Command presentation
 
-Provide a shell prelude separate from persisted `input.command`, while retaining
-the executed form for expanded details. A smaller alternative is a separate
-display-command field honored by desktop and TUI during pending, completed and
-failed states. An environment hook alone does not guarantee wrapper precedence
-after `.zshenv`. Generic tool-call grouping is a separate host UI feature.
+OpenCode 2's shell `create.before` hook lets Guard put the peer wrappers first
+without changing the command ([Command display](OPERATIONS.md#command-display)).
+OpenCode 1 has no equivalent that sees the shell, so its commands keep the
+`export PATH` line.
 
-Current Guard normalization removes only exact leading Guard exports, including
-old release prefixes copied from history. It keeps one active export and leaves
-other user shell setup untouched. The current renderer still displays that
-executed command; normalization alone does not supply a clean display field.
+Two parts of the "Shell finished" notice need a host change. In OpenCode 2.6.6
+each notice is a line of its own that also splits the grouped tool calls, and the
+terminal has no setting to fold or hide it. The terminal notice also reads
+"Shell finished" for a command that exits with an error or times out. Folding
+successful notices into the group and labelling the others would address both.

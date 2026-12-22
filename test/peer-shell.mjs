@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
@@ -27,4 +28,41 @@ assert.equal(result.status, 0, result.stderr);
 const release = dirname(dirname(dirname(plugin)));
 assert.deepEqual(result.stdout.trim().split('\n'),
   ['codex', 'claude', 'cursor-agent', 'grok', 'opencode'].map(name => join(release, 'peers', name)));
+// OpenCode 2's shell hook leaves the command alone and puts the wrappers first after the startup files.
+const v2 = await AgentGuard({ directory: process.cwd(), peerShell: true });
+const wrappers = join(release, 'peers');
+const lookup = 'command -v codex; print -r -- "${ZDOTDIR-unset} ${AGENT_GUARD_ZDOTDIR-unset} ${PEER_FIXTURE-unset}"';
+const start = (shell, command, extra = {}) => {
+  const event = { command, cwd: process.cwd(), timeout: 0, shell, env: { ...process.env, ZDOTDIR: undefined, BASH_ENV: undefined, ...extra } };
+  v2['shell.create.before'](event);
+  const { status, stdout, stderr } = spawnSync(shell, [...(shell === '/bin/zsh' ? ['+o', 'nomatch'] : []), '-c', event.command], { env: event.env, encoding: 'utf8' });
+  return { event, status, lines: stdout.trim().split('\n'), stderr };
+};
+const checked = { command: prefix + lookup };
+await v2['tool.execute.before']({ tool: 'bash' }, { args: checked });
+assert.equal(checked.command, lookup, 'the command keeps the agent\'s text, without a copied export');
+const zsh = start('/bin/zsh', lookup);
+assert.equal(zsh.event.command, lookup);
+assert.deepEqual(zsh.lines, [join(wrappers, 'codex'), 'unset unset unset'], zsh.stderr);
+// The user's own ZDOTDIR is read and restored; its .zshenv may return early and change options.
+const custom = mkdtempSync(join(process.cwd(), 'zdotdir-'));
+writeFileSync(join(custom, '.zshenv'), 'emulate sh\nsetopt ksh_arrays\nexport PEER_FIXTURE=read PATH="$HOME/.local/bin:$PATH"\nreturn 1\n');
+const zdotdir = start('/bin/zsh', lookup, { ZDOTDIR: custom });
+assert.deepEqual(zdotdir.lines, [join(wrappers, 'codex'), `${custom} unset read`], zdotdir.stderr);
+assert.equal(start('/bin/zsh', 'set -e; (exit 5); true').status, 5, 'exit status');
+assert.match(start('/bin/zsh', 'no-such-command').stderr, /^zsh:1: /, 'errors name the agent\'s own line');
+const versioned = { command: 'pwd', shell: '/opt/homebrew/bin/zsh-5.9', env: { PATH: '/usr/bin' } };
+v2['shell.create.before'](versioned);
+assert.deepEqual([versioned.command, versioned.env.ZDOTDIR], ['pwd', join(wrappers, 'startup')], 'a versioned zsh name counts as zsh');
+const bash = start('/bin/bash', 'command -v codex');
+assert.equal(bash.event.command, 'command -v codex');
+assert.deepEqual(bash.lines, [join(wrappers, 'codex')], bash.stderr);
+writeFileSync(join(custom, 'bash-env'), 'PATH="$HOME/.local/bin:$PATH"\n');
+const bashEnv = start('/bin/bash', 'command -v codex', { BASH_ENV: join(custom, 'bash-env') });
+assert.equal(bashEnv.event.command, prefix + 'command -v codex', 'BASH_ENV keeps the export');
+assert.deepEqual(bashEnv.lines, [join(wrappers, 'codex')], bashEnv.stderr);
+const remote = { command: 'pwd', shell: '/bin/zsh', env: { TERM: 'dumb' } };
+v2['shell.create.before'](remote);
+assert.deepEqual(remote, { command: 'pwd', shell: '/bin/zsh', env: { TERM: 'dumb' } }, 'a remote environment is left alone');
+console.log('ok OpenCode 2 shells put the peer wrappers first without changing the command');
 console.log('ok OpenCode Bash normalizes Guard exports and keeps peer wrappers after shell startup');
