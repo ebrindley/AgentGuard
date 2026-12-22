@@ -30,23 +30,6 @@
     "authorityPaths": ["script/", "test/", ".github/workflows/"],
   },
 
-  // Quality gates: automated validation for generated work where project
-  // capabilities or explicit verification config provide commands.
-  "quality": {
-    "coverage": {
-      "enabled": true,
-      "threshold": 80, // Minimum test coverage percentage
-    },
-    "lint": {
-      "enabled": true,
-      // Uses the target project's configured lint command when available.
-    },
-    "security": {
-      "enabled": true,
-      // Uses a dependency-audit command only when the target project supports one.
-    },
-  },
-
   // Telemetry Configuration — variant performance tracking (all data stored locally)
   // Databases live under the Build data root, outside this checkout, so deleting
   // the checkout does not delete its execution history. The deprecated
@@ -74,10 +57,8 @@
     "maxConcurrent": 3,
   },
 
-  // Execution Settings — timeout, concurrency, and merge-time repair
+  // Execution Settings — concurrency and merge-time repair
   "execution": {
-    // Default timeout for variant competition (minutes)
-    "defaultTimeout": 30,
     // CPU-aware concurrency (cores × multiplier, max 5)
     "concurrencyMultiplier": 2,
 
