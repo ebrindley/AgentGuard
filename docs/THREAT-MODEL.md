@@ -458,7 +458,7 @@ OpenCode lists. The operator approves an installed plugin by the hash of its
 files. OpenCode keeps the approval in the same database as the window's
 settings, tabs and drafts, in
 `~/Library/Application Support/rune-opencode.stable`. Under the same three checks
-the window's program, and nothing it starts, can write that folder, except for
+the window's program, and no other program, can write that folder, except for
 the copy of OpenCode's command-line program in `cli`, which an unguarded launch
 would run. That adds one write grant, for one program. OpenCode 1 and the
 versions before 2.6 do not get it, because their agents or plugins run in or
