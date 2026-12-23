@@ -337,8 +337,8 @@ touch.
   `ZDOTDIR` set, zsh reads startup files elsewhere and they get no guard-owned
   deny.
 - The `process-exec` denies name seven absolute paths. They are a secondary layer;
-  the operation-class denies (`lsopen`, `job-creation`) and setuid semantics carry
-  the guarantee. A claim that a copied binary defeats the path deny is a finding
+  the operation-class denies (`lsopen`, with the exception in section 9, and
+  `job-creation`) and setuid semantics carry the guarantee. A claim that a copied binary defeats the path deny is a finding
   only if the underlying capability is shown to be reachable.
 - The profile restricts `mach-lookup` for one service, `com.apple.authd`, and only
   with `GUI=1`. It stops guarded desktop processes, in practice OpenCode's
@@ -421,16 +421,54 @@ sourced from a `$HOME` path is allowed.
 ## 9. Browser handoff
 
 Browser handoff addresses the observed refusal of provider sign-in browser
-launches. The implementation keeps direct Launch Services denied and adds a
-launcher-owned sibling that validates the initial authentication URL and uses a
-fixed browser target. Requests from the confined process are untrusted,
-including requests from GUI plugins. For OpenCode 2.6 and later the Agent Guard
-plugin's sign-in methods run in OpenCode's server, so any client of that server
-can start them; they reach nothing a session cannot already reach through the
-`open` shim, OpenCode's own sign-in API and the `claude` command. The helper
-does not accept code, application paths or command arguments. It adds one
-mediated browser capability and one trusted process; the two OpenCode launch
-profiles' direct operation denials and filesystem grants are unchanged. Browser
-redirects and consent decisions are outside this boundary. The operator may
-still be shown an allowed provider consent page requested by agent-controlled
-code.
+launches. For terminal sessions and desktop versions before 2.6 the
+implementation keeps direct Launch Services denied and adds a launcher-owned
+sibling that validates the initial authentication URL and uses a fixed browser
+target. Requests from the confined process are untrusted, including requests from
+GUI plugins. The helper does not accept code, application paths or command
+arguments. It adds one mediated browser capability and one trusted process;
+filesystem grants are unchanged. Browser redirects and consent decisions are
+outside this boundary. The operator may still be shown an allowed provider consent
+page requested by agent-controlled code.
+
+**The OpenCode window's own links.** From OpenCode 2.6 the profile allows
+`lsopen` to one program, the desktop window's, so that OpenCode's sign-in
+screens work as they do without Agent Guard. This relaxes a deny that serves
+class 4, because what Launch Services opens runs outside the profile. Repository
+fact: the launcher names that program (`WINDOW`) only for the window it starts,
+and only when three checks pass. The program belongs to an intact app signed by
+OpenCode's developer; that app, whose version the signature covers, is 2.6 or
+later; and a session cannot change or replace the program. An app that an
+earlier session altered, or replaced with another developer's, fails the first
+check. `process-path` matches the running program, so another program the window starts loses the exception,
+while OpenCode's own program started again by the window keeps it. The server
+and the commands agents run never have it (`test/opencode-runtime.mjs`).
+
+Observed in the 2.6.7 release: the program is signed with the hardened runtime
+and without the entitlements that allow injected or unsigned libraries. Read in
+the 2.6.7 source: links are limited to `http`, `https` and `mailto` addresses,
+checked twice, and other app links, **Open in** and **Show in Finder** run
+`/usr/bin/open`, which stays denied. Three things open without a click: the page
+of a sign-in the operator started; a web or mail address that a window plugin
+asks for, or that the panel of an enabled MCP server asks for (`ui/open-link`);
+and, through `System.OpenPath`, a file or folder in the workspace or in a
+plugin's own folders. That last call needs the plugin's workspace-write
+permission and refuses apps, files marked executable and the script extensions
+OpenCode lists. The operator approves an installed plugin by the hash of its
+files. OpenCode keeps the approval in its window's data folder, which the server
+and agent commands cannot write unless the Guard List allows it. An ALLOW entry
+for that folder lets a session approve a plugin itself.
+
+Accepted risk: what the window opens is limited by OpenCode's checks and not by
+the profile. A web page can open without a click, as above. An approved plugin
+with that permission can hand a workspace file to its default app, which then
+runs outside the guard, and OpenCode's list does not cover every type that can
+run code there, such as an editor workspace with automatic tasks or a script
+whose default app runs it. A defect in the window's program that opened other
+targets would not be stopped, and a later OpenCode version that opens more
+through Launch Services can do so without a change here. Section 2 trusts the
+vendor's released code, and the versions before 2.6, whose plugins run code in
+the window's program, stay denied. Totals: programs that may use Launch Services
+directly go from 0 to 1, in the desktop window's profile only; Agent Guard's
+commands in the desktop app from OpenCode 2.6 go from 3 to 0; the other direct
+operation denials and the filesystem grants are unchanged.
