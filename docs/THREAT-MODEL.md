@@ -439,8 +439,8 @@ fact: the launcher names that program (`WINDOW`) only for the window it starts,
 and only when three checks pass. The program belongs to an intact app signed by
 OpenCode's developer; that app, whose version the signature covers, is 2.6 or
 later; and a session cannot change or replace the program. An app that an
-earlier session left in its place fails the first check. `process-path` matches
-the running program, so another program the window starts loses the exception,
+earlier session altered, or replaced with another developer's, fails the first
+check. `process-path` matches the running program, so another program the window starts loses the exception,
 while OpenCode's own program started again by the window keeps it. The server
 and the commands agents run never have it (`test/opencode-runtime.mjs`).
 

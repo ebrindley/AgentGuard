@@ -379,7 +379,7 @@ window starts, and OpenCode's **Open in** and **Show in Finder** actions, which
 run `/usr/bin/open`. Links in the window stay blocked too when `OpenCode.app`
 does not have its developer's signature, or when the Guard List lets sessions
 change it, for example with `~/Applications` under ALLOW.
-`~/Agent Guard/last-launch-opencode.log` then has a line starting
+`~/Agent Guard/last-launch-opencode.log` then normally has a line starting
 `links stay blocked in the OpenCode window:`.
 
 Some things can open without a click from you. A window plugin, or the panel an
@@ -391,8 +391,8 @@ run code. Do not put `~/Library/Application Support/rune-opencode.stable` under
 ALLOW: it holds your plugin approvals.
 
 To connect Claude Agent, run `claude auth login` in a terminal outside Agent
-Guard. OpenCode's Connect screen suggests its own terminal; the sign-in page
-can open from there too, but saving the login there has not been checked.
+Guard. The sign-in page can open from OpenCode's own terminal too, but saving
+the login there has not been checked.
 
 Terminal sessions and versions 2.0 to 2.5 of the desktop app open supported
 sign-in URLs through a small launcher-owned helper. They still cannot call Launch
