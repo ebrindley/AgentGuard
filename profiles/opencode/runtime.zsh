@@ -418,7 +418,7 @@ opencode_managed() {
   local input_fd
   exec {input_fd}<&0
   if [[ $mode == gui ]]; then
-    $sandbox -D GUI=1 "${opencode_host_env[@]}" "$app/Contents/MacOS/$main" $gui_args "${gui_rest[@]}" <&$input_fd &
+    $sandbox $window_params "${opencode_host_env[@]}" "$app/Contents/MacOS/$main" $gui_args "${gui_rest[@]}" <&$input_fd &
   else
     $sandbox "$@" <&$input_fd &
   fi

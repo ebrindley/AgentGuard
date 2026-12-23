@@ -12,7 +12,7 @@ allowed_url() {
   case $url in
     https://auth.openai.com/api/accounts/authorize\?*|https://auth.openai.com/oauth/authorize\?*|https://auth.openai.com/codex/device) return 0 ;;
     https://opencode.ai/console/*) return 0 ;;
-    https://claude.ai/oauth/authorize\?*|https://console.anthropic.com/oauth/authorize\?*|https://platform.claude.com/oauth/authorize\?*) return 0 ;;
+    https://claude.com/cai/oauth/authorize\?*|https://claude.ai/oauth/authorize\?*|https://console.anthropic.com/oauth/authorize\?*|https://platform.claude.com/oauth/authorize\?*) return 0 ;;
   esac
   return 1
 }

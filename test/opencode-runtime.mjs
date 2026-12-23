@@ -7,7 +7,7 @@ import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
 import { isolateHarness, layout, opencodeOfferSeams, opencodeUpdateSeams, stage } from "./engines/zsh.mjs"
-import { archive, bundle, feed, seams as desktopSeams, snapshot, tools } from "./desktop-fixture.mjs"
+import { archive, bundle, feed, requirement, seams as desktopSeams, snapshot, tools } from "./desktop-fixture.mjs"
 import { quote } from "./fixture-home.mjs"
 import { groupExists, groupMembers, signalGroup } from "./process-group.mjs"
 
@@ -976,6 +976,61 @@ app=\${0%/*/*/*}
           rmSync(join(dirname(app), "probe"), { force: true })
         }
         console.log("ok a session cannot write OpenCode.app in ~/Applications by default, and can under an ALLOW entry that contains it")
+
+        // Who may open links. The stand-in window asks macOS, opens nothing and then becomes
+        // another program; the server runs the window's program too.
+        const links = join(scratch, "links"), asked = join(scratch, "links-asked"), up = join(scratch, "service-up")
+        writeFileSync(`${links}.c`, `#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+int sandbox_check(pid_t pid, const char *operation, int type, ...);
+int main(int argc, char **argv) {
+  int window = strchr(argv[0], '/') != NULL;
+  FILE *out = fopen(${JSON.stringify(asked)}, "a");
+  if (!out) return 1;
+  fprintf(out, "%s %s\\n", window ? "window" : argv[0], sandbox_check(getpid(), "lsopen", 0) ? "denied" : "allowed");
+  fclose(out);
+  return window ? execl(${JSON.stringify(links)}, "child", NULL) : 0;
+}
+`)
+        execFileSync("/usr/bin/cc", ["-o", links, `${links}.c`])
+        const vendor = 'identifier "ai.opencode.desktop" and anchor apple generic and certificate leaf[subject.OU] = "5NZ4Q7NXJ4"'
+        const openers = (version, { list = original, dr = vendor, target } = {}) => {
+          install({ version, dr, script: readFileSync(links), cli: `#!/bin/sh
+case "$*" in
+  *"service status"*) [ -e ${quote(up)} ] && echo http://127.0.0.1:9 || echo stopped ;;
+  *serve*) ( exec -a server "\${0%/*/*}/MacOS/AgFakeApp" ); : > ${quote(up)}; exec /bin/sleep 30 ;;
+  *) echo 2.6.7 ;;
+esac
+` })
+          const program = join(app, "Contents/MacOS/AgFakeApp")
+          chmodSync(program, 0o555)
+          if (target) { rmSync(program); symlinkSync(target, program) }
+          arrange("Later")
+          for (const f of [asked, up]) rmSync(f, { force: true })
+          writeFileSync(guardList, list)
+          try {
+            r = launch(null, ["gui"])
+          } finally {
+            writeFileSync(guardList, original)
+          }
+          assert.equal(r.status, 0, r.stderr)
+          return readFileSync(asked, "utf8").trimEnd().split("\n")
+        }
+        const blocked = ["server denied", "window denied", "child denied"]
+        for (const version of ["2.6.0", "2.10.1"]) assert.deepEqual(openers(version), ["server denied", "window allowed", "child denied"], version)
+        for (const version of ["2.5.9", "2.5-beta.1", "2.x"]) assert.deepEqual(openers(version), blocked, version)
+        assert.doesNotMatch(readFileSync(log, "utf8"), /links stay blocked/)
+        const list = `ALLOW\n${dirname(app)}\n`
+        assert.deepEqual(openers("2.6.0", { list }), blocked)
+        assert.match(readFileSync(log, "utf8"), /^links stay blocked in the OpenCode window: the Guard List lets sessions change /m)
+        // What an earlier session could leave: another program, or a link to an older OpenCode.
+        assert.deepEqual(openers("2.6.0", { dr: requirement() }), blocked)
+        assert.match(readFileSync(log, "utf8"), /^links stay blocked in the OpenCode window: .* does not have OpenCode's signature$/m)
+        const old = join(home, "old/OpenCode.app")
+        bundle(old, { version: "2.5.9", dr: vendor, script: readFileSync(links) })
+        assert.deepEqual(openers("2.6.0", { list, target: join(old, "Contents/MacOS/AgFakeApp") }), blocked)
+        console.log("ok only the program of a genuine OpenCode window may open links, from 2.6 and while sessions cannot change or replace it")
 
         // A check that fails leaves the app as it was and ends the launch.
         before = install(); publish("2.4.0", {}, { sha256: "0".repeat(64) })

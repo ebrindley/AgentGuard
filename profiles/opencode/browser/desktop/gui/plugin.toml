@@ -1,8 +1,0 @@
-id = "agent-guard-browser"
-name = "Agent Guard sign-in"
-version = "2.0.0"
-contract = "1.22"
-entry = "init.js"
-description = "Signs in to ChatGPT, OpenCode and Claude Code through your browser while Agent Guard blocks opening links"
-os = ["macos"]
-capabilities = ["server-rpc"]

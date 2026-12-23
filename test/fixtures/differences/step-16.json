@@ -1,0 +1,6 @@
+{
+  "step": 16,
+  "reason": "Let the program of OpenCode's window open links, so OpenCode's own sign-in buttons work.",
+  "after": "(deny lsopen)\n",
+  "insert": ";; Only the program of OpenCode's window, which the launcher names, may open\n;; links, sign-in pages among them. What it starts cannot.\n(if (param \"WINDOW\")\n  (allow lsopen (process-path (param \"WINDOW\"))))\n"
+}

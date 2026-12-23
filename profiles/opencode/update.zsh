@@ -177,6 +177,12 @@ opencode_desktop_version() {
   REPLY=$(/usr/bin/plutil -extract CFBundleShortVersionString raw "$1/Contents/Info.plist" 2>/dev/null)
 }
 
+# PROGRAM: 0 when it is the main program of an intact OpenCode.app signed by
+# OpenCode's developer. The signature covers Info.plist, so the version too.
+opencode_desktop_genuine() {
+  /usr/bin/codesign --verify --strict -R='identifier "ai.opencode.desktop" and anchor apple generic and certificate leaf[subject.OU] = "5NZ4Q7NXJ4"' "$1" 2>/dev/null
+}
+
 # APP: 0 when this installation gets an offer, then reply=(version arch). It is
 # a stable N.N.N release in a real folder, not a link, whose parent the operator
 # can write, with a valid signature that has a Team Identifier and an executable

@@ -347,12 +347,15 @@ OpenCode's code come from reading its bundle, not from running it.
   app is older than the tap's version (`Cask#outdated_version`), unless
   `HOMEBREW_NO_UPGRADE_AUTO_UPDATES_CASKS` is set. The other route is the
   download from opencode.ai.
-- Browser links cannot open from the sandbox, so OpenCode's own **Open browser**
-  buttons do nothing. Use the [commands Agent Guard adds](#browser-handoff). For
-  a sign-in they do not cover, use `opencode auth login` or `/connect` in a
-  guarded terminal to obtain the URL, then complete authorization in your
-  browser. Device-code methods show a copyable code; the terminal also shows
-  the verification URL. API-key methods need no browser handoff.
+- From OpenCode 2.6, links and sign-in pages open in your browser from
+  OpenCode's own window, so connect providers and MCP servers as you would
+  without Agent Guard. Before 2.6 its **Open browser** buttons do nothing. In
+  versions 2.0 to 2.5 use the [commands Agent Guard adds](#browser-handoff). In
+  version 1, or for a sign-in they do not cover, use `opencode auth login` or
+  `/connect` in a guarded terminal to obtain the URL, then complete
+  authorization in your browser. Device-code methods show a copyable code; the
+  terminal also shows the verification URL. API-key methods need no browser
+  handoff.
   Quit and reopen OpenCode through Agent Guard after connecting in another
   process if Desktop still shows the provider as disconnected. A local fixture
   checks callback, refresh and backend-restart behavior; live provider login
@@ -369,34 +372,46 @@ OpenCode's code come from reading its bundle, not from running it.
 
 ### Browser handoff
 
-Guarded OpenCode launches can open supported sign-in URLs through a small
-launcher-owned helper. The desktop and backend still cannot call Launch
+From OpenCode 2.6 the desktop window opens web and mail links itself, including
+every sign-in page its **Connect** screens show. No Agent Guard command or plugin
+is involved. The rest stays blocked: commands the agent runs, other programs the
+window starts, and OpenCode's **Open in** and **Show in Finder** actions, which
+run `/usr/bin/open`. Links in the window stay blocked too when `OpenCode.app`
+does not have its developer's signature, or when the Guard List lets sessions
+change it, for example with `~/Applications` under ALLOW.
+`~/Agent Guard/last-launch-opencode.log` then normally has a line starting
+`links stay blocked in the OpenCode window:`.
+
+Some things can open without a click from you. A window plugin, or the panel an
+enabled MCP server shows, can open a web page. A window plugin that you approved
+with permission to change workspace files can open a workspace file in its
+default app, which runs outside Agent Guard. OpenCode refuses apps, files marked
+executable and a list of script types there, but not every file type that can
+run code. Do not put `~/Library/Application Support/rune-opencode.stable` under
+ALLOW: it holds your plugin approvals.
+
+To connect Claude Agent, run `claude auth login` in a terminal outside Agent
+Guard. The sign-in page can open from OpenCode's own terminal too, but saving
+the login there has not been checked.
+
+Terminal sessions and versions 2.0 to 2.5 of the desktop app open supported
+sign-in URLs through a small launcher-owned helper. They still cannot call Launch
 Services directly. The helper selects the default HTTPS application at launch;
 requests cannot select another application, pass launch arguments, or open files.
 
-In OpenCode Desktop, open the command palette and choose **Connect ChatGPT in
-browser**, **Connect OpenCode in browser**, or **Sign in to Claude Code in
-browser**. Agent Guard adds these commands with a plugin; OpenCode's
-own **Open browser** buttons still use the denied native opener and do nothing.
-ChatGPT and OpenCode Console use their existing backend authentication APIs. The
-command shows completion or an error and offers cancellation while waiting. On
-OpenCode 2.6.4 and later, a command chosen again replaces the sign-in it started
-before; on versions before 2.6, cancel the first one. OpenCode Go's API-key
-methods need no browser handoff.
+In OpenCode Desktop 2.0 to 2.5, open the command palette and choose **Connect
+ChatGPT in browser**, **Connect OpenCode in browser**, or **Sign in to Claude
+Code in browser**. Agent Guard adds these commands with a plugin. ChatGPT and
+OpenCode Console use their existing backend authentication APIs. The command shows
+completion or an error and offers cancellation while waiting. OpenCode Go's
+API-key methods need no browser handoff.
 
-OpenCode 2.6.4 and later ask once whether to enable the **Agent Guard sign-in**
-plugin, and again only when an Agent Guard release changes it. It asks for one
-permission, calling its own part in OpenCode's server. Choose Enable to get the
-commands. After Later, turn it on in Settings, Extensions, Plugins. OpenCode 2.6.0
-to 2.6.3 cannot run this plugin; update the app. Versions before 2.6 load the
-older plugin and do not ask.
-
-If the plugin is on and these commands are missing, the launch continued without
-the handoff. `~/Agent Guard/last-launch-opencode.log` then has a line starting
+If these commands are missing, the launch continued without the handoff.
+`~/Agent Guard/last-launch-opencode.log` then has a line starting
 `browser handoff unavailable:` that gives the reason.
 
 Claude's command starts `claude auth login --claudeai` in a terminal supplied by
-the plugin, inside the existing sandbox. It uses the shared Claude Code
+the plugin, inside the existing desktop sandbox. It uses the shared Claude Code
 account, not an Anthropic API key. The helper forwards its browser request;
 credential saving and refresh retain their existing restrictions. This change
 does not attest complete Claude sign-in or credential persistence. If credential
@@ -406,7 +421,7 @@ in, connect Claude Agent in OpenCode's Providers settings.
 The helper also supplies the `open` command and `BROWSER` for guarded OpenCode
 terminal sessions and `opencode auth login`. It accepts the OpenAI authorization
 and device pages, OpenCode's `/console/` pages, and the Claude authorization pages
-on `claude.ai`, `console.anthropic.com` and `platform.claude.com`. Other links,
+on `claude.com`, `claude.ai`, `console.anthropic.com` and `platform.claude.com`. Other links,
 custom URL schemes and local files are refused. The helper checks the initial
 URL; it does not control subsequent browser navigation or consent decisions.
 The helper ends with its launch. If a default browser cannot be resolved, or the

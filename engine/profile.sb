@@ -52,6 +52,10 @@
 ;;@PROTECTED_NAMES@)
 
 (deny lsopen)
+;; Only the program of OpenCode's window, which the launcher names, may open
+;; links, sign-in pages among them. What it starts cannot.
+(if (param "WINDOW")
+  (allow lsopen (process-path (param "WINDOW"))))
 (deny job-creation)
 (deny process-exec
   (literal "/usr/bin/open")
