@@ -20,6 +20,14 @@
   (allow file-write*
 ;;@WRITABLE_GUI@))
 
+;; The settings of OpenCode's window, plugin approvals among them. No other program
+;; can write them, and the window cannot replace the CLI copy kept there.
+(if (param "WINDOW")
+  (allow file-write* (require-all
+    (process-path (param "WINDOW"))
+    (subpath (h "/Library/Application Support/rune-opencode.stable"))
+    (require-not (subpath (h "/Library/Application Support/rune-opencode.stable/cli"))))))
+
 ;;@PEER_RUNTIME@
 
 ;;@USER_RULES@

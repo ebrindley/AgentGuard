@@ -1,0 +1,6 @@
+{
+  "step": 17,
+  "reason": "Let the program of OpenCode's window keep its settings, tabs, drafts and plugin approvals from version 2.6.",
+  "after": "    (subpath (h \"/Library/Saved Application State/ai.opencode.desktop.savedState\"))))\n\n",
+  "insert": ";; The settings of OpenCode's window, plugin approvals among them. No other program\n;; can write them, and the window cannot replace the CLI copy kept there.\n(if (param \"WINDOW\")\n  (allow file-write* (require-all\n    (process-path (param \"WINDOW\"))\n    (subpath (h \"/Library/Application Support/rune-opencode.stable\"))\n    (require-not (subpath (h \"/Library/Application Support/rune-opencode.stable/cli\"))))))\n\n"
+}

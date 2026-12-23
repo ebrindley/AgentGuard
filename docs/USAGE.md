@@ -1,6 +1,6 @@
 # Using Agent Guard
 
-This guide describes release 2026.12.22.1, which supports OpenCode, Pi, OMP and Grok.
+This guide describes release 2026.12.23, which supports OpenCode, Pi, OMP and Grok.
 See [release channels](OPERATIONS.md#release-channels) for installation.
 
 ## Start OpenCode
@@ -120,7 +120,7 @@ absent. The installed `agent-guard detect` runs it with the account's home.
 
 ## OpenCode versions
 
-Stable 2026.12.22.1 targets OpenCode 1.18.33 and newer V1 releases,
+Stable 2026.12.23 targets OpenCode 1.18.33 and newer V1 releases,
 plus OpenCode 2.0.32 and 2.1.1 CLI and desktop backends. The native V2
 fixtures also pass with the OpenCode 2.1.4 CLI. Keep shared configuration in the V1 format
 when both versions use it; V2 normalizes supported V1 settings in memory.
@@ -380,7 +380,8 @@ run `/usr/bin/open`. Links in the window stay blocked too when `OpenCode.app`
 does not have its developer's signature, or when the Guard List lets sessions
 change it, for example with `~/Applications` under ALLOW.
 `~/Agent Guard/last-launch-opencode.log` then normally has a line starting
-`links stay blocked in the OpenCode window:`.
+`links stay blocked in the OpenCode window:`. In those cases the window also
+forgets its settings, open tabs and plugin approvals when you quit.
 
 Some things can open without a click from you. A window plugin, or the panel an
 enabled MCP server shows, can open a web page. A window plugin that you approved
