@@ -81,7 +81,7 @@ export function snapshot(dir) {
 export function tools(folder) {
   const script = (name, body) => { writeFileSync(join(folder, name), `#!/bin/zsh -f\n${body}\n`); chmodSync(join(folder, name), 0o755); return join(folder, name); };
   return {
-    codesign: script('codesign', `app=\${@[-1]}
+    codesign: script('codesign', `app=\${\${@[-1]}%/Contents/MacOS/*}
 case "$*" in
   *'-d -r-'*) print -r -- "designated => $(<$app/Contents/dr)" ;;
   *'-d --verbose=2'*) print -u2 -- "Executable=$app/Contents/MacOS/x"; print -u2 -- "TeamIdentifier=$(<$app/Contents/team)" ;;

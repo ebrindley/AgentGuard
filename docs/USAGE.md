@@ -374,18 +374,25 @@ OpenCode's code come from reading its bundle, not from running it.
 
 From OpenCode 2.6 the desktop window opens web and mail links itself, including
 every sign-in page its **Connect** screens show. No Agent Guard command or plugin
-is involved. The rest stays blocked: commands the agent runs, programs the window
-starts, and OpenCode's **Open in** and **Show in Finder** actions, which run
-`/usr/bin/open`. Links in the window stay blocked too when the Guard List lets
-sessions change `OpenCode.app`, for example with `~/Applications` under ALLOW;
+is involved. The rest stays blocked: commands the agent runs, other programs the
+window starts, and OpenCode's **Open in** and **Show in Finder** actions, which
+run `/usr/bin/open`. Links in the window stay blocked too when `OpenCode.app`
+does not have its developer's signature, or when the Guard List lets sessions
+change it, for example with `~/Applications` under ALLOW.
 `~/Agent Guard/last-launch-opencode.log` then has a line starting
-`links stay blocked in the OpenCode window:`. A window plugin that you approved
-with permission to change workspace files can also open a workspace file in its
-default app. OpenCode refuses apps, files marked executable and a list of script
-types there.
+`links stay blocked in the OpenCode window:`.
 
-To connect Claude Agent, run `claude auth login` in OpenCode's terminal, as its
-Connect screen says, or in any terminal outside Agent Guard.
+Some things can open without a click from you. A window plugin, or the panel an
+enabled MCP server shows, can open a web page. A window plugin that you approved
+with permission to change workspace files can open a workspace file in its
+default app, which runs outside Agent Guard. OpenCode refuses apps, files marked
+executable and a list of script types there, but not every file type that can
+run code. Do not put `~/Library/Application Support/rune-opencode.stable` under
+ALLOW: it holds your plugin approvals.
+
+To connect Claude Agent, run `claude auth login` in a terminal outside Agent
+Guard. OpenCode's Connect screen suggests its own terminal; the sign-in page
+can open from there too, but saving the login there has not been checked.
 
 Terminal sessions and versions 2.0 to 2.5 of the desktop app open supported
 sign-in URLs through a small launcher-owned helper. They still cannot call Launch

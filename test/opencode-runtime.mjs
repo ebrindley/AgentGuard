@@ -7,7 +7,7 @@ import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
 import { isolateHarness, layout, opencodeOfferSeams, opencodeUpdateSeams, stage } from "./engines/zsh.mjs"
-import { archive, bundle, feed, seams as desktopSeams, snapshot, tools } from "./desktop-fixture.mjs"
+import { archive, bundle, feed, requirement, seams as desktopSeams, snapshot, tools } from "./desktop-fixture.mjs"
 import { quote } from "./fixture-home.mjs"
 import { groupExists, groupMembers, signalGroup } from "./process-group.mjs"
 
@@ -994,15 +994,18 @@ int main(int argc, char **argv) {
 }
 `)
         execFileSync("/usr/bin/cc", ["-o", links, `${links}.c`])
-        const openers = (version, list = original) => {
-          install({ version, script: readFileSync(links), cli: `#!/bin/sh
+        const vendor = 'identifier "ai.opencode.desktop" and anchor apple generic and certificate leaf[subject.OU] = "5NZ4Q7NXJ4"'
+        const openers = (version, { list = original, dr = vendor, target } = {}) => {
+          install({ version, dr, script: readFileSync(links), cli: `#!/bin/sh
 case "$*" in
   *"service status"*) [ -e ${quote(up)} ] && echo http://127.0.0.1:9 || echo stopped ;;
   *serve*) ( exec -a server "\${0%/*/*}/MacOS/AgFakeApp" ); : > ${quote(up)}; exec /bin/sleep 30 ;;
   *) echo 2.6.7 ;;
 esac
 ` })
-          chmodSync(join(app, "Contents/MacOS/AgFakeApp"), 0o555)
+          const program = join(app, "Contents/MacOS/AgFakeApp")
+          chmodSync(program, 0o555)
+          if (target) { rmSync(program); symlinkSync(target, program) }
           arrange("Later")
           for (const f of [asked, up]) rmSync(f, { force: true })
           writeFileSync(guardList, list)
@@ -1018,9 +1021,16 @@ esac
         for (const version of ["2.6.0", "2.10.1"]) assert.deepEqual(openers(version), ["server denied", "window allowed", "child denied"], version)
         for (const version of ["2.5.9", "2.5-beta.1", "2.x"]) assert.deepEqual(openers(version), blocked, version)
         assert.doesNotMatch(readFileSync(log, "utf8"), /links stay blocked/)
-        assert.deepEqual(openers("2.6.0", `ALLOW\n${dirname(app)}\n`), blocked)
+        const list = `ALLOW\n${dirname(app)}\n`
+        assert.deepEqual(openers("2.6.0", { list }), blocked)
         assert.match(readFileSync(log, "utf8"), /^links stay blocked in the OpenCode window: the Guard List lets sessions change /m)
-        console.log("ok only the OpenCode window's own program may open links, from OpenCode 2.6 and while sessions cannot change or replace it")
+        // What an earlier session could leave: another program, or a link to an older OpenCode.
+        assert.deepEqual(openers("2.6.0", { dr: requirement() }), blocked)
+        assert.match(readFileSync(log, "utf8"), /^links stay blocked in the OpenCode window: .* does not have OpenCode's signature$/m)
+        const old = join(home, "old/OpenCode.app")
+        bundle(old, { version: "2.5.9", dr: vendor, script: readFileSync(links) })
+        assert.deepEqual(openers("2.6.0", { list, target: join(old, "Contents/MacOS/AgFakeApp") }), blocked)
+        console.log("ok only the program of a genuine OpenCode window may open links, from 2.6 and while sessions cannot change or replace it")
 
         // A check that fails leaves the app as it was and ends the launch.
         before = install(); publish("2.4.0", {}, { sha256: "0".repeat(64) })
