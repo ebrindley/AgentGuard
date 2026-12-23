@@ -977,18 +977,22 @@ app=\${0%/*/*/*}
         }
         console.log("ok a session cannot write OpenCode.app in ~/Applications by default, and can under an ALLOW entry that contains it")
 
-        // Who may open links. The stand-in window asks macOS, opens nothing and then becomes
-        // another program; the server runs the window's program too.
+        // Who may open links and write the window's settings. The stand-in window asks macOS,
+        // opens nothing and then becomes another program; the server runs the window's program too.
+        const settings = join(home, "Library/Application Support/rune-opencode.stable")
         const links = join(scratch, "links"), asked = join(scratch, "links-asked"), up = join(scratch, "service-up")
         writeFileSync(`${links}.c`, `#include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 int sandbox_check(pid_t pid, const char *operation, int type, ...);
 int main(int argc, char **argv) {
   int window = strchr(argv[0], '/') != NULL;
   FILE *out = fopen(${JSON.stringify(asked)}, "a");
   if (!out) return 1;
-  fprintf(out, "%s %s\\n", window ? "window" : argv[0], sandbox_check(getpid(), "lsopen", 0) ? "denied" : "allowed");
+  mkdir(${JSON.stringify(settings)}, 0700);
+  FILE *saved = fopen(${JSON.stringify(join(settings, "opencode.sqlite"))}, "a");
+  fprintf(out, "%s %s%s\\n", window ? "window" : argv[0], sandbox_check(getpid(), "lsopen", 0) ? "denied" : "allowed", saved ? ", saves" : "");
   fclose(out);
   return window ? execl(${JSON.stringify(links)}, "child", NULL) : 0;
 }
@@ -1007,7 +1011,7 @@ esac
           chmodSync(program, 0o555)
           if (target) { rmSync(program); symlinkSync(target, program) }
           arrange("Later")
-          for (const f of [asked, up]) rmSync(f, { force: true })
+          for (const f of [asked, up, settings]) rmSync(f, { recursive: true, force: true })
           writeFileSync(guardList, list)
           try {
             r = launch(null, ["gui"])
@@ -1017,8 +1021,8 @@ esac
           assert.equal(r.status, 0, r.stderr)
           return readFileSync(asked, "utf8").trimEnd().split("\n")
         }
-        const blocked = ["server denied", "window denied", "child denied"]
-        for (const version of ["2.6.0", "2.10.1"]) assert.deepEqual(openers(version), ["server denied", "window allowed", "child denied"], version)
+        const blocked = ["server denied", "window denied, saves", "child denied, saves"]
+        for (const version of ["2.6.0", "2.10.1"]) assert.deepEqual(openers(version), ["server denied", "window allowed, saves", "child denied, saves"], version)
         for (const version of ["2.5.9", "2.5-beta.1", "2.x"]) assert.deepEqual(openers(version), blocked, version)
         assert.doesNotMatch(readFileSync(log, "utf8"), /links stay blocked/)
         const list = `ALLOW\n${dirname(app)}\n`
@@ -1031,6 +1035,7 @@ esac
         bundle(old, { version: "2.5.9", dr: vendor, script: readFileSync(links) })
         assert.deepEqual(openers("2.6.0", { list, target: join(old, "Contents/MacOS/AgFakeApp") }), blocked)
         console.log("ok only the program of a genuine OpenCode window may open links, from 2.6 and while sessions cannot change or replace it")
+        console.log("ok the OpenCode window can create and write its settings folder, and the server cannot")
 
         // A check that fails leaves the app as it was and ends the launch.
         before = install(); publish("2.4.0", {}, { sha256: "0".repeat(64) })
@@ -1097,7 +1102,7 @@ esac
       } finally {
         if (existsSync(dirname(app))) chmodSync(dirname(app), 0o755)
         rmSync(join(home, "Applications"), { recursive: true, force: true })
-        rmSync(join(home, "Library/Application Support/ai.opencode.desktop"), { recursive: true, force: true })
+        for (const name of ["ai.opencode.desktop", "rune-opencode.stable"]) rmSync(join(home, "Library/Application Support", name), { recursive: true, force: true })
       }
     } finally {
       server.kill()

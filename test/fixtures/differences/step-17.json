@@ -1,0 +1,6 @@
+{
+  "step": 17,
+  "reason": "Let OpenCode's window keep its settings, tabs, drafts and plugin approvals from version 2.6.",
+  "after": "    (subpath (h \"/Library/Application Support/ai.opencode.desktop\"))\n",
+  "insert": "    (subpath (h \"/Library/Application Support/rune-opencode.stable\"))\n"
+}

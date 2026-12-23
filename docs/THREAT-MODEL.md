@@ -455,9 +455,13 @@ and, through `System.OpenPath`, a file or folder in the workspace or in a
 plugin's own folders. That last call needs the plugin's workspace-write
 permission and refuses apps, files marked executable and the script extensions
 OpenCode lists. The operator approves an installed plugin by the hash of its
-files. OpenCode keeps the approval in its window's data folder, which the server
-and agent commands cannot write unless the Guard List allows it. An ALLOW entry
-for that folder lets a session approve a plugin itself.
+files. OpenCode keeps the approval in the same database as the window's
+settings, tabs and drafts, in
+`~/Library/Application Support/rune-opencode.stable`. The window and the
+programs it starts can write that folder (`writable_gui`), which takes the
+profile's window-only write grants from 2 folders to 3. The server and agent
+commands cannot write it unless the Guard List allows it. An ALLOW entry for that folder lets a session approve a
+plugin itself.
 
 Accepted risk: what the window opens is limited by OpenCode's checks and not by
 the profile. A web page can open without a click, as above. An approved plugin

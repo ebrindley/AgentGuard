@@ -181,6 +181,7 @@ app_bundle_id=ai.opencode.desktop
 writable=("$home/.local/share/opencode" "$home/.local/state/opencode" "$home/.cache"
           "$home/Library/Caches" "$home/.npm" "$home/.bun/install/cache" "$home/.cc-safety-net/logs")
 writable_gui=("$home/Library/Application Support/ai.opencode.desktop"
+              "$home/Library/Application Support/rune-opencode.stable"
               "$home/Library/Saved Application State/ai.opencode.desktop.savedState")
 protected_paths=("$home/.config/opencode/plugins/agent-guard.js"
                  "$home/.config/opencode/plugins/.agent-guard.js.partial" "$home/.opencode/bin")
