@@ -380,7 +380,8 @@ run `/usr/bin/open`. Links in the window stay blocked too when `OpenCode.app`
 does not have its developer's signature, or when the Guard List lets sessions
 change it, for example with `~/Applications` under ALLOW.
 `~/Agent Guard/last-launch-opencode.log` then normally has a line starting
-`links stay blocked in the OpenCode window:`.
+`links stay blocked in the OpenCode window:`. In those cases the window also
+forgets its settings, open tabs and plugin approvals when you quit.
 
 Some things can open without a click from you. A window plugin, or the panel an
 enabled MCP server shows, can open a web page. A window plugin that you approved
