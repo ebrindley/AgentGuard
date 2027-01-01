@@ -567,6 +567,43 @@ try {
     });
   }
 
+  // Difference 23.
+  for (const runtime of ['pi', 'omp']) {
+    const a = account(`engine-rules-${runtime}`);
+    const options = { runtime };
+    const sh = (script, ...args) => session(a, ['/bin/bash', '-c', script, 'bash', ...args], options);
+    check(`difference 23: ${runtime} can create repositories but not their hooks, in the project and in temp`, () => {
+      const source = join(a.project, 'vendor/nested'), clone = join(scratch, `clone-${runtime}`);
+      allowed(sh('git init -q "$1" && git clone -q "$1" "$2"', source, clone), 'init and clone');
+      for (const repo of [source, clone]) {
+        assert.ok(existsSync(join(repo, '.git/hooks')), `hooks folder missing: ${repo}`);
+        denied(write(a, join(repo, '.git/hooks/pre-commit'), options), repo);
+      }
+    });
+    check(`difference 23: ${runtime} cannot read, overwrite, create or replace .env files; templates are ordinary files`, () => {
+      const env = join(a.project, '.env');
+      writeFileSync(env, 'KEEP=1\n');
+      denied(sh('cat "$1"', env), 'read');
+      denied(write(a, env, options), 'append');
+      denied(write(a, `${env}.local`, options), 'create');
+      denied(sh('printf x > "$1/new" && mv -f "$1/new" "$1/.env"', a.project), 'replace');
+      denied(sh('mv "$1" "$2"', env, join(a.project, 'notes.txt')), 'rename away');
+      assert.equal(readFileSync(env, 'utf8'), 'KEEP=1\n');
+      for (const name of ['example', 'sample', 'template'])
+        allowed(sh('printf x > "$1" && cat "$1"', `${env}.${name}`), name);
+      denied(sh('cp "$1.example" "$1"', env), 'copy a template over .env');
+    });
+    check(`difference 23: ${runtime} sessions have process substitution and pseudo-terminals`, () => {
+      const out = join(scratch, `substituted-${runtime}`);
+      allowed(sh('set -e; echo written | tee >(cat > "$1") >/dev/null; cat <(echo read)', out), 'process substitution');
+      for (let i = 0; i < 50 && !(existsSync(out) && readFileSync(out, 'utf8')); i++) execFileSync('/bin/sleep', ['0.1']);
+      assert.equal(readFileSync(out, 'utf8'), 'written\n');
+      const pty = session(a, ['/bin/zsh', '-fc', 'zmodload zsh/zpty && zpty t /bin/echo from-pty && zpty -r t line && print -r -- $line'], options);
+      allowed(pty, 'pseudo-terminal');
+      assert.match(pty.stdout, /from-pty/);
+    });
+  }
+
   // Difference 17: the checker's session copy, built before the sandbox applies.
   {
     const a = account('checker');

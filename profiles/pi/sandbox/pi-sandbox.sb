@@ -110,8 +110,10 @@
   (literal "/dev/tty")
   (literal "/dev/stdout")
   (literal "/dev/stderr")
-  (literal "/dev/fd/1")
-  (literal "/dev/fd/2")
+  ;; Agent Guard difference 23: the devices engine/profile.sb grants.
+  (literal "/dev/ptmx")                                         ; new pseudo-terminals
+  (literal "/dev/dtracehelper")
+  (subpath "/dev/fd")                                           ; process substitution
   (regex #"^/dev/ttys[0-9]+$"))                                 ; pty slaves for the TUI
 
 ;;@PEER_RUNTIME@
@@ -357,8 +359,11 @@
   ;; command (which may embed secrets). Appending still works (write is separate
   ;; from read in SBPL); the sandboxed process just cannot read the history back.
   (literal (string-append (param "HOME") "/.pi/agent/security-events.log"))
-  ;; .env files anywhere (incl. project) — the one project-wide secret deny.
-  (regex #"/\.env($|\.)"))
+  ;; .env files anywhere (incl. project) — the one project-wide secret deny,
+  ;; except the committed templates (Agent Guard difference 23).
+  (require-all
+    (regex #"/\.env($|\.)")
+    (require-not (regex #"/\.env\.(example|sample|template)$"))))
 
 ;; ---------------------------------------------------------------------------
 ;; AGENT GUARD: protections Agent Guard adds to pi-sandbox-guard 7ad441f's policy,
@@ -498,3 +503,16 @@
   (literal (param "OMP_STATE_ROOT"))
   (literal (param "OMP_BASE_ROOT"))
   (literal (string-append (param "OMP_BASE_ROOT") "/profiles")))
+
+;; Difference 23: the engine's write rules for .env files (.env templates excepted,
+;; as for reads above) and for Git hooks in any repository a session can write, a
+;; nested checkout or a clone in temp included. The rules above cover only the
+;; project's own hooks, its submodules' and the active hooks folder. Keep both in
+;; step with profiles/opencode/credentials.sb and engine/launch's hooks_rules.
+(deny file-write*
+  (require-all
+    (regex #"/\.env($|\.)")
+    (require-not (regex #"/\.env\.(example|sample|template)$")))
+  (require-all
+    (regex #"\.git/(hooks|modules/.+/hooks)/")
+    (require-not (regex #"/hooks/[^/]*\.sample$"))))
