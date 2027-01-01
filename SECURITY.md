@@ -240,10 +240,7 @@ still has them.
 Taking over from pi-sandbox-guard also changes what surrounds the profile:
 Agent Guard's installer, `agent-guard update` and `agent-guard uninstall`
 replace pi-sandbox-guard's npm scripts; `agent-guard bind` writes only
-`executables.conf`, the file the launcher reads; and a
-migration moves pi-sandbox-guard's backups into the engine folder, including the
-extension backups in `~/.pi/agent/extension-backups/`, which Pi sessions could
-write.
+`executables.conf`, the file the launcher reads.
 
 The extension's checker is advisory. It runs cc-safety-net on every shell command
 under [decisions D13 and D18](docs/DESIGN.md#15-risks-and-open-decisions).
@@ -601,8 +598,8 @@ Direct starts of the real Pi and OMP executables run outside Guard's profile by 
 Everything else is a bug and goes to a public issue (see
 [CONTRIBUTING.md](CONTRIBUTING.md)): a refusal by the plugin, cc-safety-net or
 Pi's checker that should not happen, a destructive command cc-safety-net
-misses while Seatbelt still holds, an install, update, migration or
-uninstall failure, and the limitations above. When unsure, use the advisory form.
+misses while Seatbelt still holds, an install, update or uninstall
+failure, and the limitations above. When unsure, use the advisory form.
 
 ## Cloud logins
 

@@ -56,9 +56,10 @@ itself from GitHub Releases; see [the app](docs/APP.md).
 ### Terminal
 
 The app runs the same installer, so it also guards the CLIs. Use the Terminal
-installer on a Mac without OpenCode Desktop, or to install without the app. Run installation from Terminal outside any agent session or sandbox. Quit
-running agents before migrating an older guard. Choose an existing projects
-folder when prompted; OpenCode will be able to change its contents.
+installer on a Mac without OpenCode Desktop, or to install without the app. Run installation from Terminal outside any agent session or sandbox. A Mac with
+OpenCode Guard or pi-sandbox-guard needs
+[release 2026.12.23 first](docs/OPERATIONS.md#moving-from-opencode-guard-or-pi-sandbox-guard).
+Choose an existing projects folder when prompted; OpenCode will be able to change its contents.
 
 ```sh
 /bin/zsh -c "$(/usr/bin/curl -fsSL https://github.com/ebrindley/AgentGuard/releases/latest/download/install.sh)"
@@ -66,8 +67,8 @@ folder when prompted; OpenCode will be able to change its contents.
 
 This command executes downloaded bootstrap code. The bootstrap checks the
 archive's SHA-256 checksum before installation; the checksum detects corruption,
-not publisher authenticity. See [installation and migration](docs/OPERATIONS.md#installation)
-for options, rollback and older guards.
+not publisher authenticity. See [installation](docs/OPERATIONS.md#installation)
+for options and rollback.
 
 Open a new terminal, check the installation, then start OpenCode in your project:
 
@@ -176,7 +177,7 @@ are documented in [operations](docs/OPERATIONS.md#commands).
 ## Further information
 
 - [User guide](docs/USAGE.md): configuration and agent-specific usage.
-- [Operations](docs/OPERATIONS.md): installation, migrations, diagnostics and recovery.
+- [Operations](docs/OPERATIONS.md): installation, diagnostics and recovery.
 - [App](docs/APP.md): the native app, its update checks and how to build it.
 - [Development](docs/DEVELOPMENT.md): tests and release building.
 - [Security policy](SECURITY.md): full boundaries, limitations and private reporting.

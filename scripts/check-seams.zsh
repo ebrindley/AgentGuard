@@ -33,9 +33,8 @@ once "$tree/engine/launch" "account_home || { print -ru2 'agent-guard: cannot re
 once "$tree/engine/account.zsh" 'account_home() {'
 # The installer's kill and fail points, for every module and uninstall.sh.
 once "$tree/installer/lib.zsh" 'test_point() { : }'
-# The boot time that decides forwarder removal, and the running-process check of a migration.
+# The boot time that decides when the links for old terminals go.
 once "$tree/installer/lib.zsh" 'boot_time() {'
-once "$tree/installer/lib.zsh" 'local pgrep=/usr/bin/pgrep'
 once "$tree/installer/lib.zsh" 'system_app="/Applications/Agent Guard.app"'
 once "$tree/engine/agent-guard" "$download_base"
 # updates.zsh keeps the repository and the transport's protocol limits on separate lines.

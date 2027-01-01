@@ -19,7 +19,7 @@ Rerunning a tagged installer reinstalls that release; it does not obtain later c
 
 ### Updating from 0.1.2 or 0.2.0
 
-0.2.1 adds Pi/OMP installation and migration to the stable OpenCode release.
+0.2.1 adds Pi/OMP installation to the stable OpenCode release.
 The installer enrolls Pi's guard when it detects Pi or OMP, including during
 an OpenCode update. Pi/OMP require Node and executable locations outside their
 writable folders; see [requirements](#requirements) and
@@ -29,7 +29,7 @@ reported remedy outside the guard and rerun the update.
 Compared with the 0.2.0 prerelease, 0.2.1 pins Pi/OMP state roots, protects
 missing OpenCode configuration behind linked ancestors, improves diagnostics,
 preserves uninstall recovery when harness ownership is unreadable, and reports
-same-version migration-detection errors. The custom-wrapper template now names
+same-version detection errors. The custom-wrapper template now names
 `agent-guard wrapper add`.
 
 Restart sessions after updating to apply the new Seatbelt profile. Pi/OMP's
@@ -46,8 +46,9 @@ If an earlier installer added a project path containing a backslash or trailing
 whitespace, correct its existing Guard List entry. Put the whole path in quotes
 to make it literal.
 
-An existing Guard List is kept. Quit running agents before migrating either
-older guard.
+An existing Guard List is kept. A Mac that still has OpenCode Guard or
+pi-sandbox-guard needs release 2026.12.23 first; see
+[Moving from OpenCode Guard or pi-sandbox-guard](#moving-from-opencode-guard-or-pi-sandbox-guard).
 
 <a id="unreleased-opencode-setup-and-diagnostics"></a>
 
@@ -81,9 +82,8 @@ projects or the desktop backend, whose OpenCode version may differ from the CLI.
 Old Guard-owned `edit` entries are retired through the transaction journal. The
 installer restores the first-install value, or removes an originally absent
 key, only while the current value still matches Guard's write. It preserves
-later user edits and the original records for remaining managed keys. Imported
-OpenCode Guard records keep an unchanged archive. Recovery resumes interrupted
-retirement; rollback changes only values still owned by the transaction.
+later user edits and the original records for remaining managed keys. Recovery
+resumes interrupted retirement; rollback changes only values still owned by the transaction.
 
 Restoring an original ASK, including an ASK in a pattern map, is deferred by
 default with `approval-prompts-would-return`. After choosing and configuring
@@ -243,7 +243,7 @@ target check; an unrestored value remains in the recovery record. This adds one
 shared configuration-target check where there was none; it changes no runtime
 filesystem grants.
 
-The first install, update or migration also turns off OpenCode 2's automatic
+The first install or update also turns off OpenCode 2's automatic
 shared service ([OpenCode shared service](USAGE.md#opencode-shared-service)): it
 sets `disabled: true` in `~/.config/opencode/service.json`, creating the file
 with mode 0600 when it is missing, and records that in the permission record. It
@@ -256,8 +256,9 @@ installer writes the default path even when `XDG_CONFIG_HOME` or
 
 The installer refuses, before any change, inside a guard or another sandbox,
 while another install runs and over an install made before release folders (run
-its `uninstall.sh` in the engine folder first). Over OpenCode Guard or
-pi-sandbox-guard it migrates (below). It assembles the new release in
+its `uninstall.sh` in the engine folder first). It also refuses over OpenCode
+Guard, over pi-sandbox-guard and over an unfinished move from either
+([below](#moving-from-opencode-guard-or-pi-sandbox-guard)). It assembles the new release in
 `~/Library/Application Support/AgentGuard/releases/<version>-<UTC time>`, builds
 the app, and tests that release with `launch check staged` before it changes
 anything outside the engine folder and `~/Agent Guard`. It then removes the
@@ -298,25 +299,8 @@ for OpenCode's privacy requests and shows the app's usage strings in them, so al
 access and that Agent Guard does not use it itself. A rebuild gives the app a new
 ad hoc signature, and macOS may then ask its privacy questions again.
 
-What an install does depends on what it finds on the Mac; `agent-guard update`
-does the same when it installs:
-
-- **Neither old guard:** a fresh install. When it finds Pi or OMP, it also
-  places Pi's guard ([Pi and OMP](USAGE.md#pi-and-omp)).
-- **OpenCode Guard:** it migrates OpenCode Guard
-  ([Moving from OpenCode Guard](#moving-from-opencode-guard)), and places Pi's
-  guard when it finds Pi or OMP.
-- **pi-sandbox-guard:** it installs the OpenCode part and migrates
-  pi-sandbox-guard ([Moving from pi-sandbox-guard](#moving-from-pi-sandbox-guard)).
-- **Both:** one command migrates both, OpenCode Guard first, then
-  pi-sandbox-guard, each in its own transaction with its own release ID, checks
-  and rollback. When the first fails, or its retirement or cleanup does not
-  finish, the command stops before pi-sandbox-guard and names it; the next
-  install or `agent-guard update` finishes the first and then migrates
-  pi-sandbox-guard.
-
-Quit OpenCode, Pi and OMP before a migration; each migration stops, naming the
-process, while its harness runs.
+When an install or `agent-guard update` finds Pi or OMP, it also places Pi's
+guard ([Pi and OMP](USAGE.md#pi-and-omp)).
 
 Installed layout: `current` links to the active release folder and `bin` to
 `current/bin`, which holds `opencode`, `opencode-gui` and `agent-guard`.
@@ -327,8 +311,8 @@ transaction) is outside the release folders.
 its release ID; the plugin, loaded through `current`, then uses that release's
 plugin; when that release is gone, it refuses every guarded tool with a message
 to reopen OpenCode. With Pi's guard installed, `bin` also holds the `pi` and
-`omp` entry points, and `state/` holds the custom wrapper records and what a
-pi-sandbox-guard migration retired. See [Pi's files](#pis-files).
+`omp` entry points, and `state/` holds the custom wrapper records and the
+entries its launchers replaced. See [Pi's files](#pis-files).
 
 Each OpenCode launch keeps its checker snapshot and session files in
 `state/opencode/<release>.<random>`. OpenCode and its detached descendants can
@@ -357,137 +341,48 @@ installed cc-safety-net, delete `~/.cc-safety-net/rules/agent-guard` and remove
 `agent-guard` from `rules` in `rule.json`. `agent-guard uninstall` removes both,
 changed or not.
 
-## Moving from OpenCode Guard
+## Moving from OpenCode Guard or pi-sandbox-guard
 
-Run the appropriate installer under [Release channels](#release-channels).
-When it finds any part of OpenCode Guard (v1.0.0 or later), it replaces it
-without running OpenCode Guard's uninstaller:
+Agent Guard replaces two older guards, OpenCode Guard and pi-sandbox-guard.
+Release 2026.12.23 is the last that moves their installs. This release stops
+before any change when it finds one of them, or a move that did not finish, and
+prints the command to run:
 
-1. Quit the OpenCode app and every `opencode` in a terminal first. The installer
-   stops while one runs, and names it.
-2. It shows the entries of `~/OpenCode Guard/Guard List.txt` and asks
-   `Import this list?`. Yes copies it unchanged to
-   `~/Agent Guard/Guard List.txt`; no, or no terminal, stops the install with
-   nothing changed. To install without the old entries, create
-   `~/Agent Guard/Guard List.txt` first.
-   An existing `~/Agent Guard/Guard List.txt` is never changed.
-3. It keeps OpenCode Guard's permission record, so `agent-guard uninstall` can
-   still put back the values you had before OpenCode Guard, and writes no
-   permission value. It reports each value you changed after installing OpenCode
-   Guard; those stay as you set them.
-4. It tests the new release, then switches the PATH blocks, the plugin
-   (`opencode-guard.js` becomes `agent-guard.js` in one rename, so OpenCode never
-   sees both or neither) and the app (`OpenCode Guard.app` goes; drag
-   `Agent Guard.app` to the Dock in place of its Dock item). If a check after the
-   switch fails, OpenCode Guard is put back as it was.
-5. It then removes the rest of OpenCode Guard: its rulebook and `rule.json`
-   entry, and `launch`, `profile.sb`, `uninstall.sh`, `vendor/` and `state/` in
-   `~/Library/Application Support/OpenCodeGuard`. If that fails (for example
-   `rule.json` cannot be written), Agent Guard stays active, the installer exits
-   1 and says what to fix; the next install or `agent-guard update` finishes it.
+```sh
+/bin/zsh -c "$(/usr/bin/curl -fsSL https://github.com/ebrindley/AgentGuard/releases/download/v2026.12.23/install.sh)"
+```
 
-What stays in `~/OpenCode Guard`: the old list, which is no longer read, its log,
-any `permissions-backup.json`, and a note, `Moved to Agent Guard.txt`. Nothing
-else there is changed or removed.
+Quit OpenCode, Pi and OMP, run that command in Terminal, then run the current
+installer or `agent-guard update`. What the move imports and keeps is described in
+[2026.12.23's operations guide](https://github.com/ebrindley/AgentGuard/blob/v2026.12.23/docs/OPERATIONS.md#moving-from-opencode-guard).
 
-An imported list keeps its introductory text. It may still say `OpenCode Guard
-List` and point to `last-launch.log`; older lists may also lack the broad-read
-explanation. You can update the text above the first heading without changing
-the policy entries. Agent Guard writes its log to
-`~/Agent Guard/last-launch-opencode.log`. Reads remain broad unless denied,
-including when the READ ONLY section is empty.
+What counts as an older guard:
 
-Terminal windows opened before the switch still have OpenCode Guard's `bin`
-folder on their PATH. Its `opencode` and `opencode-gui` are then forwarders, links
-to Agent Guard's, so those windows run OpenCode under Agent Guard. The forwarders
-and `~/Library/Application Support/OpenCodeGuard` are removed by the first
-`agent-guard update` (or install) after the Mac restarts; if the boot time cannot
-be read they stay. `agent-guard uninstall` removes them at once.
+- OpenCode Guard: `launch` in `~/Library/Application Support/OpenCodeGuard`, or
+  `opencode-guard.js` in `~/.config/opencode/plugins`.
+- pi-sandbox-guard, on a Mac whose Agent Guard does not guard Pi yet:
+  `pi-sandbox.sb` or `pi-sandbox-preamble.zsh` in `~/.local/bin`, or the folder
+  `~/.pi/agent/extensions/pi-sandbox-guard/`. `executables.conf` alone does not
+  count, because `agent-guard uninstall` leaves it.
 
-The way back: `agent-guard uninstall`, then OpenCode Guard's own `install.sh`.
-Uninstall puts back, from the imported record, the values you had before
-OpenCode Guard wherever the current value is still the one OpenCode Guard wrote,
-so OpenCode Guard's installer records those as the originals again. It keeps
-`~/OpenCode Guard` and `~/Agent Guard` and, if a value cannot be restored, saves
-both records in `~/Agent Guard`.
+To install without moving anything, run OpenCode Guard's own `uninstall.sh`, or
+delete the pi-sandbox-guard files the message names.
 
-## Moving from pi-sandbox-guard
+On a Mac that 2026.12.23 or an earlier release moved:
 
-Use the stable installer under [Release channels](#release-channels). Stable
-releases support Pi and OMP starting with 0.2.1. When Agent Guard does not guard
-Pi yet and finds any part of
-pi-sandbox-guard (a `pi` or `omp` in `~/.local/bin` that names
-pi-sandbox-guard, `pi-sandbox.sb` or `pi-sandbox-preamble.zsh` there, the
-extension folder `~/.pi/agent/extensions/pi-sandbox-guard/`, or
-`~/.config/pi-sandbox-guard/executables.conf`), it takes those files over at the
-same paths. It does not run pi-sandbox-guard's npm scripts:
-
-1. Quit OpenCode, Pi and OMP before migrating. The Pi migration enforces the
-   Pi/OMP check only; an existing OpenCode process retains its earlier profile
-   until restarted and does not acquire protections for newly installed Pi
-   files. The installer stops while Pi or OMP runs, and
-   names it. A Pi session's process is `node`, so it looks for processes that run
-   the Pi and OMP executables, not for a process named `pi`. When it cannot list
-   processes, it stops and asks to be run outside any sandbox. It checks again
-   just before the switch.
-2. It assembles the new launchers, profile, preamble and extension, checks the
-   bindings in `executables.conf`, and runs the profile's self-test against the
-   staged copies. The extension folder holds only the release's files, so
-   pi-sandbox-guard's analyzer and `.guard-node` are not carried over.
-3. It imports your custom wrappers from pi-sandbox-guard's launcher stamp: their
-   names, the names installed before and their hashes. The wrappers stay in
-   `~/.local/bin`. A wrapper whose content no longer matches its recorded hash,
-   or a name installed before that is still an executable file there, stops the
-   install before the switch, with nothing changed, and is named. Restore or
-   remove each file named, or deploy it again with pi-sandbox-guard, then run
-   the install again; after the install, `agent-guard wrapper add` records a
-   wrapper.
-4. It replaces `pi-sandbox-preamble.zsh`, `pi-sandbox.sb`, `pi`, `omp` and the
-   extension folder, each by a rename, then switches Agent Guard's own files. At
-   every point of the switch, `pi`, `omp` and your wrappers run Pi under at least
-   pi-sandbox-guard's protections or refuse; while the extension folder is being
-   replaced they refuse, and a direct start of the real executable loads no
-   extension.
-5. It checks the result with `agent-guard doctor`, Pi's checks included, and
-   `pi --version` and `omp --version` through Agent Guard's `bin`. If a check
-   fails, pi-sandbox-guard's files are put back byte for byte.
-6. It then retires pi-sandbox-guard: its original `pi`, `omp`, `pi-sandbox.sb`,
-   `pi-sandbox-preamble.zsh` and extension folder (with `.deployed-version`), its
-   launcher stamp and the backups it left, `~/.local/bin/<name>.bak.*` and
-   `~/.pi/agent/extension-backups/`, move into
-   `~/Library/Application Support/AgentGuard/state/legacy/pi-sandbox-guard/`,
-   which no session can write. Nothing is deleted. `executables.conf` stays in
-   place as the live bindings, and pi-sandbox-guard's event log stays at
-   `~/.pi/agent/security-events.log`.
-
-Afterwards, open a new terminal. Agent Guard's PATH block puts its own `bin`
-first, so `pi` and `omp` reach Agent Guard's entry points. Existing
-terminals can still reach the compatibility launchers in `~/.local/bin`.
-Custom wrappers are found by name through `~/.local/bin` and still use the
-launcher beside them. Launchers pass arguments through unchanged and print
-`OS sandbox ON` before starting a session.
-
-Agent Guard's commands replace pi-sandbox-guard's:
-
-| pi-sandbox-guard | Agent Guard |
-|---|---|
-| `npm run setup`, `deploy`, `deploy:all` | the one-line install and `agent-guard update` |
-| `npm run deploy:launchers -- --extra-launchers <dir>` | `agent-guard wrapper add` |
-| `npm run bind` | `agent-guard bind` |
-| `npm run status`, `check:path`, `preflight` | `agent-guard doctor` (the command checker's check replaces the analyzer's preflight) |
-
-pi-sandbox-guard's checkout is no longer used. Its deploy scripts write the
-same paths: run after the switch, they replace Agent Guard's files, and
-`agent-guard version` and `agent-guard doctor` report those files as changed.
-What changes in Pi and OMP sessions is under [Pi and OMP](USAGE.md#pi-and-omp).
-
-The way back: `agent-guard uninstall`. It first copies the retired files to
-`~/Agent Guard/pi-sandbox-guard-legacy/`, removes Agent Guard's Pi files and
-prints the steps that reinstate pi-sandbox-guard from that copy: its `pi`, `omp`,
-`pi-sandbox.sb` and `pi-sandbox-preamble.zsh` back into `~/.local/bin` and its
-extension folder back into `~/.pi/agent/extensions/`, or `npm run setup` in a
-pi-sandbox-guard checkout. It does not reinstate pi-sandbox-guard itself.
-`executables.conf`, pi-sandbox-guard's event log and your wrappers stay where they are.
+- Terminal windows opened before the move reach Agent Guard through links in
+  `~/Library/Application Support/OpenCodeGuard/bin`. The first `agent-guard update`
+  or install after the Mac restarts removes them; if the boot time cannot be read
+  they stay. `agent-guard uninstall` removes them at once.
+- `agent-guard uninstall` copies pi-sandbox-guard's files to
+  `~/Agent Guard/pi-sandbox-guard-legacy/` and prints the steps that put them back.
+  It restores the permission values from before OpenCode Guard; when it cannot
+  restore one, it saves OpenCode Guard's own record in `~/Agent Guard` too.
+- An imported Guard List keeps its introductory text, which may still say
+  `OpenCode Guard List`. You can edit the text above the first heading.
+- Running pi-sandbox-guard's deploy scripts again replaces Agent Guard's files at
+  the same paths; `agent-guard version` and `agent-guard doctor` then report them as
+  changed.
 
 ## Pi's files
 
@@ -514,8 +409,8 @@ Agent Guard also installs compatibility files at the original paths.
 Agent Guard's version stamp records the hashes of the launchers, the profile,
 the preamble and the extension's code; pi-sandbox-guard's own stamps, `.pi-sandbox-launchers-version` and
 `.deployed-version`, are not written. In the engine folder, `state/wrappers.json`
-holds the wrapper records and `state/legacy/` holds what a pi-sandbox-guard
-migration retired and what a fresh install replaced in `~/.local/bin`. Pi
+holds the wrapper records and `state/legacy/` holds what a fresh install replaced
+in `~/.local/bin` and what an earlier release kept of pi-sandbox-guard. Pi
 sessions cannot write any of these files except the log. With Pi's guard
 installed, OpenCode sessions cannot write the launchers, profile, preamble,
 recorded wrappers, extension folder or `executables.conf`, even under an ALLOW
@@ -529,8 +424,8 @@ under an ALLOW entry: Pi loads a trusted project's `.pi`, and OMP loads `.omp`
 from the project and its parents without asking. Where either name in the
 launch folder is a link, its target is protected too.
 
-On a Mac without pi-sandbox-guard, the installer places these files when it finds
-Pi or OMP. When the entry it records is a Node script, the Node recorded beside
+The installer places these files when it finds Pi or OMP, or when
+`executables.conf` from an earlier install names one that is still there. When the entry it records is a Node script, the Node recorded beside
 it is the `node` on PATH, refused when it lies in a folder Pi sessions can write,
 and recorded as its Homebrew `opt` link when it has one, so a formula upgrade
 needs no new binding. A file already at
@@ -793,16 +688,15 @@ loaded; `/reload` loads the extension now on disk.
   anything drifted.
 - `agent-guard update` installs the latest stable release the same way as the
   one-liner, with the same checks and rollback. When the installed release is
-  the latest, it installs it again only to finish a migration or retirement that
+  the latest, it installs it again only to finish a permission change that
   is still pending, to add a harness found on this Mac that the install does
   not include yet, for example Pi installed after Agent Guard, or to move the
   PATH block to the end of a startup file when another `opencode` shadows it. Otherwise,
   and when the installed release is newer, it runs `agent-guard doctor`, which
   reports drifted files and does not repair them (rerun the installer for
-  that), and removes the forwarders at OpenCode Guard's old command paths once
-  the Mac has restarted since the migration.
-  A migration-detection error returns failure with its diagnostic; it is not
-  reported as current. It does not fetch prereleases. To install a prerelease, rerun the installer for that tag under
+  that), and removes the links at OpenCode Guard's old command paths once
+  the Mac has restarted since the move.
+  It does not fetch prereleases. To install a prerelease, rerun the installer for that tag under
   [Release channels](#release-channels).
   `--to vVERSION` selects a specific numeric stable tag and leaves an equal or
   newer installed version alone unless setup options are supplied. With an equal
@@ -821,10 +715,10 @@ loaded; `/reload` loads the extension now on disk.
   Valid 0.1.x stamps without a harness list still mean OpenCode alone. It removes PATH blocks, restores the permission values
   the installer changed and removes the shared service opt-out's `disabled: true`
   (unless you changed them since), then removes the app,
-  the legacy rulebook and its `rule.json` entry if present, after a migration the forwarders, then the plugin and the engine
+  the legacy rulebook and its `rule.json` entry if present, the links left by a move from OpenCode Guard, then the plugin and the engine
   folder. `~/Agent Guard` stays. A value it could not restore is reported, and
   the permission record is saved to `~/Agent Guard/permissions-backup.json` first
-  (OpenCode Guard's, after a migration, to
+  (OpenCode Guard's, after a move from it, to
   `~/Agent Guard/opencode-guard-permissions.json`). With Pi's guard installed it
   also removes `pi`, `omp`, `pi-sandbox.sb` and `pi-sandbox-preamble.zsh` from
   `~/.local/bin` and the extension folder, and puts back an entry that a fresh
@@ -832,9 +726,8 @@ loaded; `/reload` loads the extension now on disk.
   that is no longer the guard's launcher is left as it is, and its replaced entry
   is not put back. Replaced entries it does not put back, and earlier ones kept
   under a time suffix, are copied to `~/Agent Guard/pi-replaced-<time>/`, and it
-  prints where. After a pi-sandbox-guard migration it first copies the retired
-  files to `~/Agent Guard/pi-sandbox-guard-legacy/` and prints how to reinstate
-  pi-sandbox-guard from there ([Moving from pi-sandbox-guard](#moving-from-pi-sandbox-guard));
+  prints where. After a move from pi-sandbox-guard it first copies that guard's
+  files to `~/Agent Guard/pi-sandbox-guard-legacy/` and prints how to put them back;
   if that copy or the copy of replaced entries fails, it keeps the engine folder
   and exits 1. It removes the extension folder with whatever an earlier release left
   in it. It leaves `executables.conf`, pi-sandbox-guard's event log and your custom

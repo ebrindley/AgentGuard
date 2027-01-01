@@ -695,7 +695,7 @@ list grants each session its own project instead of a fixed folder. It is off
 by default: new lists carry it commented out. To turn it on, remove the `#` from
 the `# @project` line under ALLOW, and drop a broad entry such as `~/Projects`
 if you want sessions limited to their own project. Existing lists are never
-rewritten by install, update or migration, so add the line yourself.
+rewritten by install or update, so add the line yourself.
 
 ```text
 ALLOW

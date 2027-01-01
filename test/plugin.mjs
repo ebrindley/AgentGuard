@@ -4,9 +4,8 @@ import { homedir } from "node:os"
 // STATUS retains legacy fixture text; current status reports the same release
 // through its structured health model.
 const [plugin, mode, status] = process.argv.slice(2)
-// OpenCode Guard's plugin exports OpenCodeGuard; the migration tests probe it too.
 const mod = await import(plugin)
-const AgentGuard = mod.AgentGuard ?? mod.OpenCodeGuard
+const AgentGuard = mod.AgentGuard
 const home = realpathSync(homedir())
 const directory = `${home}/Projects/app`
 if (mode === "guarded") process.env.CC_SAFETY_NET_HOME = `${home}/Projects/net`

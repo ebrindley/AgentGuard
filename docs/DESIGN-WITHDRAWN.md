@@ -320,7 +320,7 @@ Parity evidence required before the update ships:
 
 - The golden test passes against the Rust engine (section 8).
 - The integration checks and the conformance suite pass through the engine adapter against both engines.
-- Behavior the golden test does not cover matches the zsh engine: executable selection that skips every guard shim, old and new (section 10, rule 8); argument forwarding; environment unset and set; nested launch; exit status; app launch; log and state contents. One difference is recorded: a launch refused before Execute changes no file (Launch pipeline).
+- Behavior the golden test does not cover matches the zsh engine: executable selection that skips every guard shim, old and new (section 10); argument forwarding; environment unset and set; nested launch; exit status; app launch; log and state contents. One difference is recorded: a launch refused before Execute changes no file (Launch pipeline).
 
 Admission: the work Mac's route for admitting a new binary is settled before this update reaches it (section 6).
 

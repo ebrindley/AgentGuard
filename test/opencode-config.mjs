@@ -148,9 +148,8 @@ function legacy(name, orig, current = "allow") {
 
 function pending(f, expected) {
   shell(f, `
-    ag_harness_modules=() ag_migration_modules=()
+    ag_harness_modules=()
     ag_stamp_harnesses() { reply=(); }
-    ag_detect() { :; }
     ag_pending
     [[ $? == ${expected ? 0 : 1} ]]
   `, true)

@@ -119,11 +119,11 @@ try {
   }
   if(process.argv.includes('--update') || process.argv.length===2){
     restore();
-    check('same-version detection error is reported',()=>{
-      writeFileSync(engine+'/state/migration.json','{ broken');
-      const r=command(entry,['update'],'update-detection');
-      assert.notEqual(r.status,0);assert.match(r.stderr,/cannot read .*migration.json/);
-      assert.doesNotMatch(r.stdout,/is current/);assert.equal(existsSync(engine+'/state/txn'),false);
+    check('an unreadable record of a move stops an install before any change',()=>{
+      writeFileSync(engine+'/state/migration.json','{ broken');const before=readlinkSync(engine+'/current');
+      const r=command('/bin/zsh',['-fc',bootstrap,'install.sh'],'install-detection');
+      assert.notEqual(r.status,0);assert.match(r.stderr,/cannot read .*migration.json; nothing changed/);
+      assert.equal(readlinkSync(engine+'/current'),before);assert.equal(existsSync(engine+'/state/txn'),false);
     });
     restore();
     check('same-version update without pending work succeeds',()=>{

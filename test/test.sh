@@ -67,7 +67,7 @@ expect() { local want=$1 name=$2; shift 2; "$@" >/dev/null 2>&1; local rc=$?; if
 
 # Startup files, configs and rule.json before the install. OpenCode Guard's PATH
 # blocks, rulebook and plugin are added only after the last install, which would
-# migrate them (test/migrate.sh), to check that uninstall leaves them alone.
+# refuse over the plugin, to check that uninstall leaves them alone.
 print -r -- "export X=1" > "$home/Projects/dotfiles/zshrc"
 /bin/ln -s "$home/Projects/dotfiles/zshrc" "$home/.zshrc"
 print 'export Y=1' > "$home/Projects/dotfiles/bash_login"
@@ -613,7 +613,8 @@ for d in $inside; do
 done
 stub_ran "candidates inside either engine folder skipped" '1 - confined' \
   /usr/bin/env PATH="${(j.:.)inside}:$home/stub:$PATH" "$engine/bin/opencode"
-/bin/rm -rf $inside
+# The next install would refuse over OpenCode Guard's launch.
+/bin/rm -rf -- $inside "$old_engine"
 
 {
   plugin="$home/.config/opencode/plugins/agent-guard.js"

@@ -1,11 +1,10 @@
 #!/bin/zsh
 # usage: uninstall.sh   (agent-guard uninstall runs it)
 # Removes Agent Guard in this order (docs/DESIGN.md section 6): PATH blocks, the
-# values each harness set, the app, the rulebook, after a migration what the
-# migration left (OpenCode Guard's forwarders, a copy of pi-sandbox-guard's legacy
-# bundle), then each harness's entry (the OpenCode plugin; Pi's launchers,
-# extension, profile and preamble) and last the engine folder. The harnesses are
-# those the stamp lists, the migrations those installer/actions.zsh registers.
+# values each harness set, the app, the rulebook, what an earlier release kept when
+# it moved an older guard's install (installer/legacy.zsh), then each harness's entry
+# (the OpenCode plugin; Pi's launchers, extension, profile and preamble) and last the
+# engine folder. The harnesses are those the stamp lists.
 # Until the plugin goes, a start without a PATH block meets the plugin's unguarded
 # refusal, and an old terminal still reaches working shims. Each step can be
 # repeated, so a rerun after a failed or interrupted run finishes the job.
@@ -15,10 +14,10 @@ main() {
   emulate -L zsh
   (( $# == 0 )) || { print -ru2 -- 'usage: uninstall.sh (takes no arguments; it removes Agent Guard)'; exit 2 }
   setopt no_unset pipe_fail extended_glob
-  local here=${${(%):-%x}:A:h} rc f h m scratch removing backup partial
-  local -a unfinished kept harnesses saved
+  local here=${${(%):-%x}:A:h} rc f h scratch removing backup partial
+  local -a unfinished kept harnesses
   # install.sh loads the installer: account lookup, guard probe, lock, recovery
-  # and the harness and migration modules.
+  # and the harness modules.
   source "$here/install.sh" --lib || { print -ru2 -- "Agent Guard: cannot load $here/install.sh"; exit 1 }
   ag_init || exit 1
   removing="${engine:h}/.AgentGuard.removing"
@@ -42,10 +41,6 @@ main() {
   /bin/rm -rf -- "$scratch"
   /bin/mkdir -p -m 700 -- "$scratch" || { ag_unlock; exit 1 }
   stop() { ag_err "stopped at $1"; /bin/rm -rf -- "$scratch"; ag_unlock; exit 1 }
-  # Each migration's own records, copied next to the saved record; saved gets the lines to print.
-  save_migrations() {
-    for m in $ag_migration_modules; do reply=(); ag_hook_opt m $m save "$partial" || return 1; saved+=("${reply[@]}"); done
-  }
   ag_stamp_harnesses
   for h in $reply; do
     if (( ${ag_harness_modules[(Ie)$h]} )); then harnesses+=("$h"); else ag_warn "the stamp names $h, which this release cannot uninstall"; fi
@@ -66,7 +61,7 @@ main() {
 
   # U2: the values each harness set (OpenCode: the recorded permission values).
   test_point uninstall-restore || stop uninstall-restore
-  for h in $harnesses; do ag_hook_opt h $h uninstall_restore "$scratch"; done
+  for h in $harnesses; do ag_hook_opt $h uninstall_restore "$scratch"; done
 
   # U4: the app.
   test_point uninstall-app || stop uninstall-app
@@ -80,26 +75,20 @@ main() {
   fi
   /bin/rm -rf -- "$cc/agent-guard" || kept+=("$cc/agent-guard")
 
-  # U6: after a migration, what it left: OpenCode Guard's retirement if it is
-  # unfinished, then the forwarders at its old command paths and its engine
-  # folder, whatever the boot time; ~/OpenCode Guard stays. pi-sandbox-guard's
-  # legacy bundle is copied to ~/Agent Guard; when that copy fails the engine stays.
-  test_point uninstall-forwarders || stop uninstall-forwarders
-  for m in $ag_migration_modules; do
-    reply=()
-    if ! ag_hook_opt m $m uninstall; then /bin/rm -rf -- "$scratch"; ag_unlock; exit 1; fi
-    kept+=("${reply[@]}")
-  done
+  # U6: what an earlier release kept when it moved an older guard's install. When
+  # its files cannot be copied the engine stays.
+  test_point uninstall-legacy || stop uninstall-legacy
+  if ! ag_legacy_uninstall; then /bin/rm -rf -- "$scratch"; ag_unlock; exit 1; fi
+  kept+=("${reply[@]}")
 
   # U7: a copy of the record before the engine goes, if any value was not restored,
-  # and of each migration's records that were imported into it.
+  # and of OpenCode Guard's record that was imported into it.
   test_point uninstall-backup || stop uninstall-backup
   if (( $#ag_unrestored || ag_unreadable )); then
     backup="$list_dir/permissions-backup.json" partial="$list_dir/.permissions-backup.json.partial"
-    saved=()
-    if /bin/mkdir -p -- "$list_dir" && /bin/cp -- "$record" "$partial" && /bin/mv -f -- "$partial" "$backup" && save_migrations; then
+    if /bin/mkdir -p -- "$list_dir" && /bin/cp -- "$record" "$partial" && /bin/mv -f -- "$partial" "$backup" && ag_legacy_save "$partial"; then
       ag_warn "original permission settings saved to $backup"
-      for f in $saved; do ag_warn "$f"; done
+      for f in $reply; do ag_warn "$f"; done
     else
       /bin/rm -f -- "$partial"
       ag_err "could not save $record, so $engine is kept. Not restored: ${(j:, :)ag_unrestored:-the record is unreadable}"
@@ -116,7 +105,7 @@ main() {
   # removed, the engine stays, so agent-guard uninstall can run again.
   test_point uninstall-plugin || stop uninstall-plugin
   for h in $harnesses; do
-    ag_hook h $h uninstall_remove || { /bin/rm -rf -- "$scratch"; ag_unlock; exit 1 }
+    ag_hook $h uninstall_remove || { /bin/rm -rf -- "$scratch"; ag_unlock; exit 1 }
   done
 
   # U8: the engine folder, with every release, current, bin, state and the lock.

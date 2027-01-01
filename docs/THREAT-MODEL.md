@@ -188,7 +188,7 @@ that adds the feature turns Google Cloud and Azure on when their folders exist a
 would accept them, to keep sessions that used them working; AWS stays off. Totals: named credential
 folders OpenCode sessions cannot read go from 8 to 12 (adding `~/.config/gcloud`,
 `~/.azure`, `~/.pypirc`, `~/.password-store`), and the opt-in logins go from 1 to 3
-(AWS only before), each off unless the operator or the one-time migration turns it on.
+(AWS only before), each off unless the operator or the one-time update step turns it on.
 
 **OpenCode inside a sandbox Agent Guard did not create.** The terminal launcher
 steps aside there (DESIGN.md section 15, D10): it runs OpenCode under the existing

@@ -76,8 +76,7 @@ files=(
   installer/harness/opencode.zsh
   installer/harness/pi.zsh
   installer/harness/grok.zsh
-  installer/migrate/opencode-guard.zsh
-  installer/migrate/pi-sandbox-guard.zsh
+  installer/legacy.zsh
   # Pi's runtime files, which the installer copies into place, and those bind,
   # wrapper and doctor run; not pi-sandbox-guard's tests.
   profiles/pi/LICENSE

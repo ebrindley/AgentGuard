@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Required local gate. Full installation, GUI and migration suites run on GitHub.
+# Required local gate. Full installation, GUI and Pi install suites run on GitHub.
 emulate -L zsh
 setopt no_unset pipe_fail
 [[ $(/usr/bin/uname -s) == Darwin ]] || { print -ru2 'Gate requires macOS'; exit 1; }

@@ -23,9 +23,6 @@ ag_h_opencode_prepare() { ag_opencode_plugin_slot && ag_classify_configs }
 
 ag_h_opencode_volume() { reply=("${plugins:A}") }
 
-# The process check reads app_paths and app_bundle_id, also during recovery.
-ag_h_opencode_bundle() { reply=(profiles/opencode/harness.zsh) }
-
 # True for a plugin path that is Agent Guard's link (into current).
 ag_ours() { [[ -L $1 && $(/usr/bin/readlink -- "$1") == "$plugin_target" ]] }
 
@@ -100,25 +97,6 @@ ag_classify_configs() {
     ag_configs=("$conf/opencode.json")
   fi
   return 0
-}
-
-# The OpenCode app's executable name, found as the launcher finds the app: the
-# tree's harness data (app_paths, then Spotlight by bundle ID).
-ag_app_exec() {
-  REPLY=$(home=$home; source "$ag_tree/profiles/opencode/harness.zsh" 2>/dev/null || exit 1
-    for a in $app_paths ${(f)"$(/usr/bin/mdfind "kMDItemCFBundleIdentifier == '$app_bundle_id'" 2>/dev/null)"}; do
-      [[ -d $a/Contents/MacOS ]] || continue
-      /usr/bin/plutil -extract CFBundleExecutable raw "$a/Contents/Info.plist" 2>/dev/null
-      break
-    done)
-  [[ -n $REPLY ]]
-}
-
-# The processes a migration waits for: the CLI, the app and its helper.
-ag_h_opencode_procs() {
-  reply=(opencode "OpenCode Helper")
-  ag_app_exec && reply+=("$REPLY")
-  REPLY='Quit the OpenCode app and every opencode in a terminal'
 }
 
 # P7: the staged release's own check (design section 4.1), from a scratch project
@@ -216,7 +194,6 @@ ag_h_opencode_report() {
 
 # S5: the plugin link, through the temporary name .agent-guard.js.partial, which
 # OpenCode does not load. An update finds the link in place and writes nothing,
-# and so does a migration whose plugin-take and plugin-name put it there.
 do_plugin() {
   local tmp="$plugins/.agent-guard.js.partial" created=0 b="$txn_dir/backup/plugin"
   ag_jlast plugin
@@ -245,11 +222,7 @@ undo_plugin() {
   if [[ -f $b/file ]]; then
     restore_over_link "$plugin" "$b/file" || return 1
   elif [[ -f $b/link ]]; then
-    if [[ ${ag_source:-} == opencode-guard && -e $plugin && ! -L $plugin ]]; then
-      ag_warn "$plugin changed during the migration and was kept"
-    else
-      replace_link "$plugin" "$(<"$b/link")" || return 1
-    fi
+    replace_link "$plugin" "$(<"$b/link")" || return 1
   elif [[ $REPLY == 1 && -L $plugin && $(/usr/bin/readlink -- "$plugin") == "$engine"/* ]]; then
     /bin/rm -f -- "$plugin" || return 1
   fi
@@ -478,23 +451,7 @@ undo_retire_edit() {
   ag_jnl retire-edit undone
 }
 
-# Legacy retirement compares its immutable archive with live ownership. Only
-# keys whose retirement completed in this transaction may differ.
-ag_retired_edit_files() {
-  local snapshot="$txn_dir/backup/retire-edit/file"
-  local -a files retired
-  integer n
-  REPLY='[]'
-  [[ -f $snapshot ]] || return 0
-  files=(${(f)"$(/usr/bin/jq -r 'to_entries[] | select(.value.edit // {} | has("wrote")) | .key' "$snapshot")"})
-  for (( n = 1; n <= $#files; n++ )); do
-    ag_jlast retire-edit-file $n
-    [[ $REPLY == done ]] && retired+=("$files[n]")
-  done
-  REPLY=$(/usr/bin/jq -cn '$ARGS.positional' --args "${retired[@]}")
-}
-
-# S6 maintains only previously unrecorded permissions; imported entries keep
+# S6 maintains only previously unrecorded permissions; recorded entries keep
 # their first-install originals. Edit retirement is a separate journaled action.
 do_permissions() {
   local f n st cur new entry created defaults

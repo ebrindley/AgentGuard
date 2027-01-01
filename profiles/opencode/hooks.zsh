@@ -190,7 +190,7 @@ opencode_check() {
       else
         print -r -- "warn ripgrep is not on PATH or in ${cache_prefix}opencode/bin; OpenCode may download it if that cache is writable"
       fi
-      # After a migration: OpenCode Guard's shim paths, while present, link to Agent Guard's shims.
+      # On a Mac moved from OpenCode Guard, its shim paths, while present, link to Agent Guard's shims.
       if [[ -f $engine/state/migration.json ]]; then
         local f p found=0 bad=0
         for f in opencode opencode-gui; do
