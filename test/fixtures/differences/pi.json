@@ -1,7 +1,7 @@
 {
   "source": "pi-sandbox-guard",
   "commit": "7ad441f",
-  "reason": "profiles/pi began as pi-sandbox-guard 7ad441f's Pi profile and is maintained in this repository (docs/DESIGN.md section 15, decision D17). The differences are the changes Agent Guard made to it, numbered as code comments cite them. test/pi-launch.mjs tests differences 1 to 5, 7, 9, 13, 18 and 23, test/pi-commands.sh difference 6 and profiles/pi/test/checker.mjs difference 17.",
+  "reason": "profiles/pi began as pi-sandbox-guard 7ad441f's Pi profile and is maintained in this repository (docs/DESIGN.md section 15, decision D17). The differences are the changes Agent Guard made to it, numbered as code comments cite them. test/pi-launch.mjs tests differences 1 to 5, 7, 9, 13, 18, 23 and 24, test/pi-commands.sh difference 6 and profiles/pi/test/checker.mjs difference 17.",
   "differences": [
     {
       "id": 1,
@@ -122,6 +122,11 @@
       "id": 23,
       "change": "The engine's rules for .env files, Git hooks and terminal devices. Writes to .env and .env.* are denied as reads already were, and .env.example, .env.sample and .env.template can be read and written. Hooks are write-denied in every repository a session can write, nested checkouts and clones in temp included, apart from Git's inert *.sample files; the earlier rules cover only the project's own hooks, its submodules' and the active hooks folder. /dev/ptmx, /dev/dtracehelper and all of /dev/fd are writable, so programs that open a pseudo-terminal and shell process substitution work.",
       "files": ["sandbox/pi-sandbox.sb"]
+    },
+    {
+      "id": 24,
+      "change": "The check that an executable is not the guard's own launcher, or a copy of it, searches the file only when it is a script. It searched the whole file, which took a launch of OMP's native program seconds.",
+      "files": ["sandbox/pi-sandbox-preamble.zsh", "scripts/bind-executable.sh"]
     }
   ],
   "test_notes": [

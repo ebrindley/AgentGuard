@@ -401,6 +401,13 @@ config_value_for_key() {
   ' "$PI_EXECUTABLE_CONFIG" 2>/dev/null
 }
 
+# The guard's shim, or a copy of it, would re-enter and loop. Only a script can be
+# one (Agent Guard difference 24), so a native program is not searched: OMP's is
+# large, and each launch checks it more than once.
+is_guard_script() {
+  [[ "$("$HEAD_BIN" -c 2 "$1" 2>/dev/null)" == '#!' ]] && "$GREP_BIN" -q "pi-sandbox-guard" "$1" 2>/dev/null
+}
+
 resolve_command_outside_shim_dir() {
   local command_name="$1"
   local shim_dir=""
@@ -425,7 +432,7 @@ resolve_command_outside_shim_dir() {
     candidate="$path_dir/$command_name"
     if [ -x "$candidate" ] && [ ! -d "$candidate" ]; then
       candidate="$(canonical_path "$candidate")"
-      if "$GREP_BIN" -q "pi-sandbox-guard" "$candidate" 2>/dev/null; then
+      if is_guard_script "$candidate"; then
         continue
       fi
       if trusted_executable_prefix "$candidate"; then
@@ -532,8 +539,7 @@ validate_executable_target() {
   if [ ! -x "$resolved" ] || [ -d "$resolved" ]; then
     return 1
   fi
-  # A guard script (the shim itself, or a copy of it) would re-enter and loop.
-  if "$GREP_BIN" -q "pi-sandbox-guard" "$resolved" 2>/dev/null; then
+  if is_guard_script "$resolved"; then
     return 1
   fi
   if executable_under_sandbox_write_root \

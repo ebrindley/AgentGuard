@@ -178,7 +178,7 @@ validate_target() {
     || { [ -n "$omp_shim_canon" ] && [ "$canon" = "$omp_shim_canon" ]; }; then
     die "$label resolves to the protected shim itself ($canon); that would loop"
   fi
-  if grep -q 'pi-sandbox-guard' "$canon" 2>/dev/null; then
+  if [ "$(head -c 2 "$canon" 2>/dev/null | tr -d '\0')" = '#!' ] && grep -q 'pi-sandbox-guard' "$canon" 2>/dev/null; then
     die "$label looks like a pi-sandbox-guard script ($canon); that would loop"
   fi
 
