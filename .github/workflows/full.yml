@@ -150,13 +150,8 @@ jobs:
       - name: Swift package tests
         if: ${{ !cancelled() }}
         run: swift test --package-path app
-      # The migration suite makes its OpenCode Guard installs with OpenCode Guard's own
-      # unmodified installer, which stops on macOS 15: its `plutil -remove CFBundleIconName`
-      # finds no such key in the app osacompile builds there.
-      - if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-        run: zsh test/migrate.sh
 
-  migrate-pi:
+  pi-install:
     strategy:
       fail-fast: false
       matrix:
@@ -171,11 +166,10 @@ jobs:
         with:
           node-version: '24'
       - run: npm install -g opencode-ai@1.18.33 && opencode --version
-      # The case with both old guards is skipped on macOS 15.
-      - run: zsh test/migrate-pi.sh
+      - run: zsh test/pi-install.sh
 
   full-tests:
-    needs: [suites, installers, migrate-pi]
+    needs: [suites, installers, pi-install]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -186,7 +180,7 @@ jobs:
           import json
           import os
           needs = json.loads(os.environ['NEEDS'])
-          passed = all(needs[job]['result'] == 'success' for job in ('suites', 'installers', 'migrate-pi'))
+          passed = all(needs[job]['result'] == 'success' for job in ('suites', 'installers', 'pi-install'))
           if not passed:
               raise SystemExit('Required test jobs did not complete as expected: ' + json.dumps(needs))
           PYTHON

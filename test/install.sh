@@ -1,7 +1,7 @@
 #!/bin/zsh
 # Installer cases from design section 9.4 (step 4): B5, B8, the kill matrix,
-# S1-S6, G1-G5, T1, T2, U1-U4, X1-X7 and P1-P5. F1 and F2, the refusal of an
-# OpenCode Guard install, became the migration (test/migrate.sh). Builds test releases
+# S1-S6, G1-G5, T1, T2, U1-U4, X1-X7 and P1-P5, the refusal of an older guard's
+# install, and a Mac an earlier release moved from one. Builds test releases
 # served by test/release-server.mjs and installs them in a disposable home with the
 # fake CLI (test/fake-opencode.mjs) and a fake OpenCode.app; test/test.sh runs the
 # installer with the real CLI. Runs outside any sandbox, from a checkout; needs Node.
@@ -287,7 +287,7 @@ stamped=$( (
   print x > "$t/engine/releases/r1/f"
   print x > "$t/app/Contents/junk"
   ag_tstage="$t/stage" engine="$t/engine" ag_rid_new=r1 stamp="$t/stamp.json" app="$t/app" ag_version=0.0.0 ag_tag=v0.0.0 ag_commit=c
-  ag_harnesses=() ag_migration_modules=()
+  ag_harnesses=()
   test_point() { : }
   replace_file() { /bin/mv -f "$2" "$1" }
   ag_app_inputs=native
@@ -762,7 +762,7 @@ rc=$?
 
 # --- X4: a kill at each uninstall point, then a rerun. Before the plugin goes every
 # entry point is guarded or refuses (design A2).
-uninstall_points=(uninstall-rc uninstall-restore uninstall-app uninstall-rulebook uninstall-backup uninstall-plugin uninstall-engine)
+uninstall_points=(uninstall-rc uninstall-restore uninstall-app uninstall-rulebook uninstall-legacy uninstall-backup uninstall-plugin uninstall-engine)
 for p in $uninstall_points; do
   label="X4 kill:$p"
   restore A
@@ -775,6 +775,120 @@ for p in $uninstall_points; do
   (( rc == 0 )) && pass 'rerun exits 0' || { fail "rerun (exit $rc)"; show }
   same_snapshot 'final state equals one full run' "$run/uninstalled.snapshot"
 done
+
+# --- An older guard, or an unfinished move from one, is refused before any change
+# with the release that can move it.
+home_files() {  # every path in the home, with hashes of the files
+  local f
+  for f in "$home"/**/*(DN); do
+    if [[ -L $f ]]; then print -r -- "${f#$home/} -> $(/usr/bin/readlink "$f")"
+    elif [[ -f $f ]]; then print -r -- "${f#$home/} $(sha "$f")"
+    else print -r -- "${f#$home/}/"; fi
+  done
+}
+refused() {  # NAME TEXT CMD...: CMD refuses with TEXT, names 2026.12.23 and changes nothing
+  local name=$1 text=$2 before=$(home_files)
+  shift 2
+  "$@"
+  rc=$?
+  (( rc != 0 )) && /usr/bin/grep -qF "$text" "$out" && /usr/bin/grep -qF 'releases/download/v2026.12.23/install.sh' "$out" &&
+    pass "$name: exit $rc, names the release that moves it" || { fail "$name (exit $rc)"; show }
+  [[ $(home_files) == "$before" ]] && pass "$name: nothing changed" || fail "$name: files changed"
+}
+ocg="$home/Library/Application Support/OpenCodeGuard"
+label='older guard'
+point=
+restore clean
+/bin/mkdir -p "$ocg/bin" "$plugins"
+print -r -- '#!/bin/zsh' > "$ocg/launch"
+print -r -- '// OpenCode Guard' > "$plugins/opencode-guard.js"
+refused 'OpenCode Guard' 'OpenCode Guard is installed (~/Library/Application Support/OpenCodeGuard/launch, ~/.config/opencode/plugins/opencode-guard.js)' boot v0.0.1 --projects "$home/Projects"
+restore clean
+/bin/mkdir -p "$home/.local/bin" "$home/.pi/agent/extensions/pi-sandbox-guard"
+print -r -- '(version 1)' > "$home/.local/bin/pi-sandbox.sb"
+refused 'pi-sandbox-guard' 'pi-sandbox-guard is installed (~/.local/bin/pi-sandbox.sb, ~/.pi/agent/extensions/pi-sandbox-guard)' boot v0.0.1 --projects "$home/Projects"
+restore A
+print -r -- '[{"from":"opencode-guard","switched_at":1,"retired":false}]' > "$state/migration.json"
+latest v0.0.2
+refused 'an unfinished move' 'The move from opencode-guard to Agent Guard is unfinished' ag update
+
+# --- A Mac an earlier release moved from both guards: the links at OpenCode Guard's
+# command paths stay until a boot after the move, and uninstall hands back what the
+# move kept.
+label='moved Mac'
+restore A
+/bin/mkdir -p "$ocg/bin" "$state/legacy/pi-sandbox-guard/"{local-bin,extension/pi-sandbox-guard}
+/bin/ln -s "$engine/bin/opencode" "$ocg/bin/opencode"
+/bin/ln -s "$engine/bin/opencode-gui" "$ocg/bin/opencode-gui"
+for f in pi omp pi-sandbox.sb pi-sandbox-preamble.zsh; do print -r -- "old $f" > "$state/legacy/pi-sandbox-guard/local-bin/$f"; done
+print -r -- '// old' > "$state/legacy/pi-sandbox-guard/extension/pi-sandbox-guard/index.ts"
+print -r -- '{"old":"record"}' > "$state/opencode-guard-permissions.json"
+moved() {  # OCG_TIME: the record of both moves
+  /usr/bin/jq -cn --argjson t "$1" '[{from: "opencode-guard", switched_at: $t, retired: true}, {from: "pi-sandbox-guard", switched_at: $t, retired: true}]' > "$state/migration.json"
+}
+moved $(( $(/bin/date +%s) + 3600 ))
+save moved
+/bin/cp -Rp "$state/legacy/pi-sandbox-guard" "$run/psg-legacy"
+ag update
+rc=$?
+(( rc == 0 )) && [[ $(stamp_version) == 0.0.2 && -L $ocg/bin/opencode && -L $ocg/bin/opencode-gui ]] &&
+  pass 'update works and keeps the links until the Mac restarts' || { fail "update (exit $rc)"; show }
+probe_entry_points "$home" "$base" "$ocg/bin:$base"
+moved 1
+print -r -- 'mine' > "$ocg/notes.txt"
+ag update
+rc=$?
+(( rc == 0 )) && [[ ! -e $ocg/bin && -f $ocg/notes.txt ]] && /usr/bin/grep -qF "kept in $ocg, not Agent Guard's: $ocg/notes.txt" "$out" &&
+  pass "after a restart update removes the links and names the user's own file" || { fail "update (exit $rc)"; show }
+/bin/rm -- "$ocg/notes.txt"
+ag update
+rc=$?
+(( rc == 0 )) && [[ ! -e $ocg ]] && pass 'the empty folder goes at the next update' || { fail "update (exit $rc)"; show }
+legacy_copy="$home/Agent Guard/pi-sandbox-guard-legacy"
+for p in fail:legacy-copy kill:legacy-copy; do
+  restore moved
+  point=$p ag uninstall
+  rc=$?
+  (( rc != 0 )) && [[ -d $engine && -L $plugin && ! -e $legacy_copy ]] && pass "uninstall $p: exit $rc, the engine and plugin kept" || { fail "uninstall $p (exit $rc)"; show }
+  probe_entry_points "$home" "$base" "$engine/bin:$base"
+  point= ag uninstall
+  rc=$?
+  (( rc == 0 )) && [[ ! -e $engine && ! -e $ocg ]] && /usr/bin/diff -r "$legacy_copy" "$run/psg-legacy" >/dev/null &&
+    /usr/bin/grep -qF "pi-sandbox-guard's files from before Agent Guard are in $legacy_copy" "$out" &&
+    pass "uninstall $p: the rerun hands back pi-sandbox-guard's files and removes the links and the engine" || { fail "rerun (exit $rc)"; show }
+done
+restore moved
+print -r -- '{ broken' > "$state/migration.json"
+point= ag uninstall
+rc=$?
+(( rc == 0 )) && [[ ! -e $engine && ! -e $ocg ]] && pass 'an unreadable record of the move: uninstall still removes the links' || { fail "uninstall (exit $rc)"; show }
+restore A
+/bin/mkdir -p "$ocg"
+/usr/bin/jq -cn '[{from: "pi-sandbox-guard", switched_at: 1, retired: true}]' > "$state/migration.json"
+point= ag uninstall
+rc=$?
+(( rc == 0 )) && [[ ! -e $engine && -d $ocg ]] && ! /usr/bin/grep -qF "$ocg" "$out" && pass 'moved from pi-sandbox-guard alone: uninstall leaves an OpenCodeGuard folder unmentioned' || { fail "uninstall (exit $rc)"; show }
+restore moved
+print -r -- '{not json' > "$cfg"
+point= ag uninstall
+rc=$?
+(( rc != 0 )) && [[ ! -e $engine && $(<"$home/Agent Guard/opencode-guard-permissions.json") == '{"old":"record"}' && -f "$home/Agent Guard/permissions-backup.json" ]] &&
+  pass "a config that cannot be restored: OpenCode Guard's record is saved too" || { fail "uninstall (exit $rc)"; show }
+
+# --- An update from a release before the cloud login switches turns on the login the
+# launcher can use and says why it leaves the other one off.
+label='update, cloud logins'
+restore A
+/usr/bin/jq -c 'del(.cloud_logins)' "$state/stamp.json" > "$run/stamp.old" && /bin/cp "$run/stamp.old" "$state/stamp.json"
+/bin/rm -f "$state/cloud-logins.json"
+/bin/mkdir -p "$home/.config/gcloud" "$run/azure-elsewhere"
+/bin/ln -s "$run/azure-elsewhere" "$home/.azure"
+point= ag update
+rc=$?
+(( rc == 0 )) && /usr/bin/grep -qF 'Azure login left off' "$out" &&
+  /usr/bin/jq -e '. == {aws: "off", gcloud: "on", azure: "off"}' "$state/cloud-logins.json" >/dev/null &&
+  /usr/bin/jq -e '.cloud_logins == true' "$state/stamp.json" >/dev/null &&
+  pass 'Google Cloud is on, the linked Azure folder is off and the stamp records the step' || { fail "update (exit $rc)"; show }
 
 # --- P1, P4, P5: a rerun keeps the edited list, the record and edited permissions.
 label=P
@@ -841,6 +955,19 @@ rc=$?
 (( rc == 0 )) && [[ ! -e $engine ]] && pass 'uninstall recovers and removes the engine' || { fail "uninstall (exit $rc)"; show }
 [[ $(<"$cfg") == "$original" ]] && pass 'config as before' || fail 'config as before'
 
+# --- A rollback is finished by the next run when it is killed just before it
+# removes the rolled back release.
+label='kill:discard'
+restore A
+latest v0.0.2
+point='fail:launch-check kill:discard' ag update
+rc=$?
+(( rc == 137 )) && [[ -d $state/txn && $(stamp_version) == 0.0.1 ]] && pass 'killed before the release is removed' || { fail "exit $rc"; show }
+probe_entry_points "$home" "$base" "$engine/bin:$base"
+point= ag update
+rc=$?
+(( rc == 0 )) && [[ ! -e $state/txn && $(stamp_version) == 0.0.2 ]] && pass 'the rerun finishes it and updates' || { fail "rerun (exit $rc)"; show }
+
 # --- R1: a switch action whose name is outside 0.1.x's fixed pattern of action
 # names (a test release registers test-probe as the first switch action). Killed
 # after its begun line, the journal names no other action; recovery must count
@@ -850,7 +977,7 @@ label=R1
 copy_source "$source_root" "$run/src-probe"
 probe_actions="$run/src-probe/installer/actions.zsh"
 /usr/bin/sed -i '' 's/^  ag_actions=($/&\
-    switch test-probe engine all do_test_probe undo_test_probe/' "$probe_actions"
+    test-probe engine do_test_probe undo_test_probe/' "$probe_actions"
 print -r -- '
 do_test_probe() {
   ag_jlast test-probe
@@ -865,7 +992,7 @@ undo_test_probe() {
   [[ $REPLY == (begun|done) ]] || return 0
   /bin/rm -f -- "$home/probe-marker" && ag_jnl test-probe undone
 }' >> "$probe_actions"
-if /usr/bin/grep -q '^    switch test-probe engine all' "$probe_actions" && build "$run/src-probe" 0.0.4; then
+if /usr/bin/grep -q '^    test-probe engine do_test_probe' "$probe_actions" && build "$run/src-probe" 0.0.4; then
   restore A
   point=kill:test-probe boot v0.0.4
   rc=$?
@@ -887,8 +1014,8 @@ restore Aplus
 latest v0.0.2
 point=kill:current ag update
 rc=$?
-copies=("$state"/txn/{install.sh,account.zsh,lookup.zsh,uninstall.sh,profiles/opencode/harness.zsh}(N) "$state"/txn/installer/{lib,actions,harness/opencode,migrate/opencode-guard}.zsh(N))
-(( rc == 137 && $#copies == 9 )) && pass 'killed in the switch; the transaction holds its installer, modules and harness data' ||
+copies=("$state"/txn/{install.sh,account.zsh,lookup.zsh,uninstall.sh}(N) "$state"/txn/installer/{lib,actions,legacy,harness/opencode}.zsh(N))
+(( rc == 137 && $#copies == 8 )) && pass 'killed in the switch; the transaction holds its installer and modules' ||
   { fail "kill:current (exit $rc, $#copies copies)"; show }
 new_rid=$(/usr/bin/jq -r .rid_new "$state/txn/plan.json" 2>/dev/null)
 [[ -n $new_rid ]] && /bin/rm -rf "$engine/releases/$new_rid"
@@ -915,11 +1042,10 @@ rc=$?
 
 # Every test point in the shipped scripts is exercised: here, in test/bootstrap.sh
 # (after-download, after-verify), in test/opencode-config.mjs (edit-restored,
-# edit-retired, opencode-service), in test/migrate.sh ($migrate_points, test/lib.zsh)
-# in test/migrate-pi.sh ($pi_points) or in test/grok-install.sh ($grok_points); each of those fails for any it does not
-# exercise.
+# edit-retired, opencode-service), in test/pi-install.sh ($pi_points, test/lib.zsh) or
+# in test/grok-install.sh ($grok_points); the last two fail for any they do not exercise.
 label=coverage
-covered=($update_points $uninstall_points rollback after-unpack after-download after-verify edit-restored edit-retired opencode-service $migrate_points $pi_points $grok_points)
+covered=($update_points $uninstall_points rollback discard legacy-copy after-unpack after-download after-verify edit-restored edit-retired opencode-service $pi_points $grok_points)
 points=(${(f)"$(/usr/bin/grep -ohE 'test_point [a-z0-9-]+' "$source_root"/profiles/opencode/{install,uninstall}.sh "$source_root"/installer/**/*.zsh "$source_root"/scripts/bootstrap.zsh "$source_root"/engine/agent-guard | /usr/bin/sort -u)"})
 missing=()
 for p in ${points#test_point }; do (( ${covered[(Ie)$p]} )) || missing+=("$p"); done

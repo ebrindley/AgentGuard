@@ -27,7 +27,7 @@ asks macOS through `sandbox_check` and opens nothing. To check a real sign-in
 page, open OpenCode through Agent Guard and start connecting a provider.
 
 `node test/aws-auth.mjs` checks the AWS, Google Cloud and Azure cloud logins
-(`agent-guard cloud-login`, its store and the update migration): reads, token-cache
+(`agent-guard cloud-login`, its store and the update step that first sets it): reads, token-cache
 writes, configuration protection, Guard List precedence and redirected-cache refusal
 under the rendered macOS profile, and the `~/.pypirc` and `~/.password-store`
 denies for OpenCode and Grok. It uses dummy credentials only. For a normal
@@ -113,10 +113,10 @@ failed probe at the incumbent check now reports an unrecognized status instead
 of a separate inspection failure.
 Managed launches add one child-exit signal handler to end the client and its
 original service together; the filesystem and command policy is unchanged.
-Full validation runs five macOS jobs: its suites and Pi migration jobs on macOS
-15 and 26, and an installers job on macOS 26 that runs `test/install.sh`,
-`test/migrate.sh` and the app's Swift package tests apart from the macOS 26
-suites, so that both finish sooner.
+Full validation runs five macOS jobs: its suites and Pi install jobs on macOS
+15 and 26, and an installers job on macOS 26 that runs `test/install.sh` and the
+app's Swift package tests apart from the macOS 26 suites, so that both finish
+sooner.
 GitHub runs at most five macOS jobs at a time. The suites jobs include the
 OpenCode V2 checks. Its `full-tests` aggregate requires all of them. Its
 suites job also runs the offline scopes of `script/test`, including
@@ -128,7 +128,7 @@ suites job also runs the offline scopes of `script/test`, including
 `script/test` is the required macOS gate: profile characterization,
 rulebook/policy checks and real Seatbelt launch checks in disposable homes. It
 requires Node 24 and an unguarded CI/orchestration process; it does not disable a
-coding agent's sandbox. Installation, GUI, native OpenCode and migration suites
+coding agent's sandbox. Installation, GUI and native OpenCode suites
 run in the full macOS 15/26 matrix.
 
 The GitHub `tests` check runs this gate for pull requests. After independent
@@ -288,7 +288,7 @@ the launcher's preamble against the account's real home: it creates and removes
 including `~/.omp/agent`, `~/.omp/profiles` and named profiles. Run those shim
 cases in a disposable account.
 
-`test/golden.mjs`, `test/test.sh`, `test/pi.sh`, `test/release.sh`, `test/bootstrap.sh`, `test/install.sh`, `test/migrate.sh` and `test/plugin.mjs` are development tests.
+`test/golden.mjs`, `test/test.sh`, `test/pi.sh`, `test/release.sh`, `test/bootstrap.sh`, `test/install.sh`, `test/pi-install.sh` and `test/plugin.mjs` are development tests.
 They run in a disposable home, apart from the `shim.mjs` cases above, are not
 installed, and the installer does not run them. The installed check is
 `agent-guard doctor` (the release's `launch check`, plus Pi's checks under
@@ -374,18 +374,15 @@ with a fake OpenCode CLI (`test/fake-opencode.mjs`) and a fake `OpenCode.app`.
 It kills the installer at every test point, runs the next command, and checks
 that recovery leaves either the previous or the new install working and every
 entry point guarded or refused, then covers concurrent runs, failed gates,
-uninstall order and reruns, and refusals inside a guard. It needs Node; it does
-not need the OpenCode CLI.
+uninstall order and reruns, refusals inside a guard and over an older guard, and a
+Mac an earlier release moved from one. It needs Node; it does not need the
+OpenCode CLI.
 
-`zsh test/migrate.sh` tests the migration. It installs OpenCode Guard v1.0.4,
-v1.0.3, v1.0.1 and v1.0.0 with each tag's own `install.sh` from
-`test/fixtures/installs/` (HOME set to a disposable home), and v1.0.0 upgraded in
-place by v1.0.4's, edits a config as a user would, then migrates with a test
-release from the same server and the fake CLI, answering the list prompt on a
-terminal made by `/usr/bin/expect`. It covers a failure and a kill at every point
-before, during and after the switch, reruns, uninstall and the way back to
-OpenCode Guard, terminals opened before the switch, forwarder removal by boot
-time, and the refusals. It needs Node; it does not need the OpenCode CLI.
+`zsh test/pi-install.sh` does the same for Pi's and OMP's files, with a fake Pi and
+OMP: fresh installs over npm's link and an OMP binary, updates while a session
+runs, launchers and entries that are not the guard's, removed runtimes, custom
+wrappers, uninstall and a reinstall over the bindings it leaves. It needs Node; it
+does not need the OpenCode CLI.
 
 ## License
 

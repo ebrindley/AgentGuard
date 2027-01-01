@@ -35,8 +35,7 @@ ag_h_pi_title() { REPLY='Pi and OMP' }
 # The caller's environment, a project's .envrc for example, can make bash, zsh, node
 # or perl (shasum) load or run code before the script they are given, or write to a
 # file it names. agent-guard's Pi commands and the Pi doctor checks clear these
-# first. The Pi harness and the pi-sandbox-guard migration start each bash, node,
-# shasum and Pi launcher in a subshell that clears them, so the installer's own
+# first. The Pi harness starts each bash, node, shasum and Pi launcher in a subshell that clears them, so the installer's own
 # environment, which the OpenCode harness uses, is unchanged. zsh does not pass on
 # bash's exported functions (BASH_FUNC_*), which are not valid parameter names.
 ag_pi_clean_env() {
@@ -46,13 +45,16 @@ ag_pi_clean_env() {
     PERL5OPT PERL5LIB PERLLIB PERL5DB
 }
 
-# Installed when the stamp lists it, pi-sandbox-guard is present or a Pi or OMP
-# CLI is found as bind-executable.sh's detection finds one.
+# Installed when the stamp lists it, a recorded Pi or OMP is there (uninstall leaves
+# executables.conf, which may name one outside the usual places) or a CLI is found as
+# bind-executable.sh's detection finds one.
 ag_h_pi_detect() {
+  local k
   ag_stamp_harnesses
   (( ${reply[(Ie)pi]} )) && return 0
-  ag_pi_guard_parts
-  (( $#reply )) && return 0
+  for k in pi omp; do
+    ag_pi_conf_get $k && [[ -x $REPLY && ! -d $REPLY ]] && return 0
+  done
   ag_pi_cli
   (( $#reply ))
 }
@@ -66,25 +68,6 @@ ag_pi_is_guard() { /usr/bin/grep -qs -- pi-sandbox-guard "$1" }
 
 ag_pi_owns_launcher() {
   [[ -f $1 && ! -L $1 ]] && /usr/bin/cmp -s -- "$1" "$engine/current/profiles/pi/launchers/pi"
-}
-
-ag_pi_known_launcher() {
-  ag_pi_owns_launcher "$1" ||
-    { [[ $ag_source == pi-sandbox-guard || ${ag_mig_state[pi-sandbox-guard]:-} == migrate ]] && ag_psg_owns_launcher "$1"; }
-}
-
-# pi-sandbox-guard's parts in its layout (design section 11, The adoption, item 1),
-# in reply.
-ag_pi_guard_parts() {
-  local f
-  reply=()
-  for f in pi omp; do
-    [[ -f $pi_bin/$f ]] && ag_pi_is_guard "$pi_bin/$f" && reply+=("${pi_bin/#$home/~}/$f")
-  done
-  for f in "$pi_bin/pi-sandbox.sb" "$pi_bin/pi-sandbox-preamble.zsh" "$pi_ext" "$pi_conf"; do
-    [[ -e $f || -L $f ]] && reply+=("${f/#$home/~}")
-  done
-  return 0
 }
 
 # The Pi and OMP CLIs bind-executable.sh's detection proposes, canonical, in reply.
@@ -250,7 +233,7 @@ ag_pi_entries_check() {
   for rt label in pi Pi omp OMP; do
     e="$pi_bin/$rt"
     [[ -e $e || -L $e ]] || continue
-    ag_pi_known_launcher "$e" && continue
+    ag_pi_owns_launcher "$e" && continue
     if [[ -d $e ]]; then
       ag_err "${e/#$home/~} is a folder, and the $label launcher goes at that path. Move it, then run this again. Nothing changed."
       return 1
@@ -436,7 +419,7 @@ ag_pi_put() {
     if [[ -e $t || -L $t ]]; then
       old=other
       case $a in
-        (pi-launcher-*) ag_pi_known_launcher "$t" && old=guard ;;
+        (pi-launcher-*) ag_pi_owns_launcher "$t" && old=guard ;;
         (*) [[ -f $t ]] && ag_pi_is_guard "$t" && old=guard ;;
       esac
     fi

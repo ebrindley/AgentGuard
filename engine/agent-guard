@@ -59,8 +59,8 @@ home=${REPLY:A}
 engine="$home/Library/Application Support/AgentGuard"
 [[ ${release:h} == "$engine/releases" ]] || die_code=not-installed die "not an installed release: $release"
 
-# The installer's functions: guard probe, lock, recovery and the harness and
-# migration modules (install.sh loads installer/ of this release).
+# The installer's functions: guard probe, lock, recovery and the harness modules
+# (install.sh loads installer/ of this release).
 load_installer() {
   source "$release/install.sh" --lib || die "cannot load $release/install.sh"
   ag_init || exit 1
@@ -91,13 +91,13 @@ doctor() {
       continue
     fi
     if (( ! json )); then
-      ag_hook h $h doctor "$release" || bad=1
+      ag_hook $h doctor "$release" || bad=1
       continue
     fi
     # With --json a harness's doctor prints nothing: reply = its check lines,
     # REPLY = the fields it adds, an object.
     reply=() REPLY='{}'
-    ag_hook h $h doctor "$release" --json || bad=1
+    ag_hook $h doctor "$release" --json || bad=1
     more=${REPLY:-'{}'}
     fields=$(/usr/bin/jq -cn --argjson a "$fields" --argjson b "$more" '$a + $b') || die 'cannot combine the checks'
     for l in $reply; do [[ -n $l ]] && tagged+=("$h"$'\t'"$l"); done
@@ -269,9 +269,7 @@ update() {
   ag_probe || exit 1
   ag_lock || exit 1
   ag_recover update || { ag_unlock; exit 1 }
-  # Forwarders at OpenCode Guard's old command paths go after the first boot that
-  # follows the switch, also when the install is current.
-  ag_maintenance
+  ag_legacy_maintenance
   text=$(/usr/bin/curl -q -fsSL $curl_proto --connect-timeout 30 --speed-limit 1024 --speed-time 60 -- "$url")
   rc=$?
   (( rc == 0 )) || { ag_unlock; die "download failed (curl $rc): $url" }
@@ -292,18 +290,18 @@ update() {
     return 0
   fi
   if [[ $tag == "$cur" ]]; then
-    # Current, unless a registered source is still to migrate or retire, or a
-    # harness on this Mac is missing from the stamp: then the install runs again.
-    ag_pending
-    rc=$?
-    # An explicitly requested setup change still needs the transaction even
-    # when release and ordinary maintenance are already current.
-    (( rc == 1 && (restore_seen || preference_seen) )) && { rc=0; REPLY='the requested permission setup'; }
-    case $rc in
-      (1) ag_unlock; print -r -- "Agent Guard ${tag#v} is current; checking the installation."; exec /bin/zsh -f "$engine/current/bin/agent-guard" doctor ;;
-      (0) ;;
-      (*) ag_unlock; exit 1 ;;
-    esac
+    # Current, unless something is due, such as a harness on this Mac that is missing
+    # from the stamp: then the install runs again.
+    if ! ag_pending; then
+      # An explicitly requested setup change still needs the transaction even
+      # when release and ordinary maintenance are already current.
+      if (( restore_seen || preference_seen )); then REPLY='the requested permission setup'
+      else
+        ag_unlock
+        print -r -- "Agent Guard ${tag#v} is current; checking the installation."
+        exec /bin/zsh -f "$engine/current/bin/agent-guard" doctor
+      fi
+    fi
     print -r -- "Agent Guard ${tag#v} is installed; installing it again for $REPLY"
   elif [[ -n $cur ]] && older "$tag" "$cur"; then
     ag_unlock
@@ -829,7 +827,7 @@ fi
 # The cloud logins OpenCode sessions may use (docs/DESIGN.md section 3, Credentials):
 # state/cloud-logins.json, an object with the keys aws, gcloud and azure, each "on"
 # or "off", which the OpenCode launcher reads at every launch. A missing file or key
-# is off. Only this command and the installer's migration write it, outside any session.
+# is off. Only this command and the installer write it, outside any session.
 if [[ ${1:-} == cloud-login ]]; then
   shift
   typeset -a pos lines

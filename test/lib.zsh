@@ -1,5 +1,4 @@
-# Helpers for the installer test runners (test/bootstrap.sh; the install and
-# migration runners use the rest).
+# Helpers for the installer test runners.
 # Paths follow the engine layout in design section 1.1: current -> releases/<rid>,
 # bin -> current/bin, state/.
 
@@ -7,24 +6,12 @@
 lib_dir=${${(%):-%x}:A:h}
 rid_pattern='[0-9A-Za-z.+-]+-[0-9]{8}T[0-9]{6}Z'
 
-# The installer's and uninstaller's test points that only test/migrate.sh exercises
-# (design section 9.5). test/install.sh counts them as covered; test/migrate.sh fails
-# for any it does not exercise.
-migrate_points=(list-import import discard fwd-cli fwd-gui plugin-take plugin-name app-old switch-time
-                retire-rulejson retire-rulebook retire-compare retire-engine retire-note uninstall-forwarders)
-# The same for the Pi harness and the move from pi-sandbox-guard, which only
-# test/migrate-pi.sh exercises; it fails for any it does not exercise.
-pi_points=(psg-wrappers pi-bindings pi-preamble pi-profile pi-launcher-pi pi-launcher-omp pi-extension pi-extension-gap
-           psg-switch-time pi-keep psg-keep psg-retire-launchers psg-retire-backups psg-uninstall-copy)
-
-# The same for the Grok harness, which only test/grok-install.sh exercises.
+# The test points that only test/pi-install.sh and test/grok-install.sh exercise.
+# test/install.sh counts them as covered; those two fail for any they do not
+# exercise. ag_pi_put and the Grok actions pass some names in a variable, which
+# test/install.sh's scan for literal test_point names cannot find.
+pi_points=(pi-bindings pi-preamble pi-profile pi-launcher-pi pi-launcher-omp pi-extension pi-extension-gap pi-keep)
 grok_points=(grok-kept grok-binding grok-shim grok-keep)
-
-# ag_pi_put, ag_mig_switch_time and do_forwarder pass their point names in a
-# variable, so test/install.sh's scan for literal test_point names cannot find
-# those points (pi-preamble, pi-profile, pi-launcher-pi, pi-launcher-omp,
-# grok-kept, grok-binding, switch-time, psg-switch-time, fwd-cli, fwd-gui); only
-# these lists name them.
 
 # pass and fail MESSAGE: a check's result line, after $label when it is set,
 # counted in checks and fails.
@@ -144,12 +131,11 @@ snapshot() {
   local -a files=(
     "$h"/{.zprofile,.zshrc,.bash_profile}
     "$h"/.config/opencode/{config.json,opencode.json,opencode.jsonc}
-    "$e/state/permissions.json" "$e/state/opencode-guard-permissions.json" "$o/state/permissions.json"
-    "$h/Agent Guard/Guard List.txt" "$h/OpenCode Guard/Guard List.txt"
-    "$h/OpenCode Guard/"{permissions-backup.json,"Moved to Agent Guard.txt"}
+    "$e/state/permissions.json" "$e/state/opencode-guard-permissions.json"
+    "$h/Agent Guard/Guard List.txt"
     "$h/.cc-safety-net/rules/rule.json"
     "$h"/.cc-safety-net/rules/*/**/*(.DN)
-    "$h/Applications/"{Agent,OpenCode}" Guard.app/Contents/Info.plist"
+    "$h/Applications/Agent Guard.app/Contents/Info.plist"
   )
   {
     # OpenCode Guard's engine folder (its state/rules.json changes at each of its
@@ -260,13 +246,7 @@ probe_entry_points() {
   [[ -e $o/bin/opencode ]] && probe_one "E4 $o/bin/opencode" /usr/bin/env -i HOME="$h" PATH="$base" "$o/bin/opencode"
   # E5 runs each app's target; the harness seam points the launcher at the fake
   # ~/Applications/OpenCode.app, whose executable name no real process has.
-  for app in "$h/Applications/"{Agent,OpenCode}" Guard.app"(N); do
-    # OpenCode Guard's launcher has no app seam: it looks in /Applications first,
-    # and only then in the home and through Spotlight.
-    if [[ ${app:t} == "OpenCode Guard.app" ]] && [[ -d /Applications/OpenCode.app ]]; then
-      print -r -- "skip E5 ${app:t}: /Applications/OpenCode.app exists and OpenCode Guard's launcher would open it"
-      continue
-    fi
+  for app in "$h/Applications/Agent Guard.app"(N); do
     target=$(/usr/bin/osadecompile "$app/Contents/Resources/Scripts/main.scpt" 2>/dev/null |
       /usr/bin/grep -o '/[^"]*/bin/opencode-gui' | /usr/bin/head -1)
     [[ -n $target ]] || { fail "E5 ${app:t}: no opencode-gui target"; continue }

@@ -118,7 +118,6 @@ const seams = {
   appPaths: 'app_paths=(/Applications/OpenCode.app "$home/Applications/OpenCode.app")',
   appBundleId: 'app_bundle_id=ai.opencode.desktop',
   bootTime: 'boot_time() {',
-  pgrep: 'local pgrep=/usr/bin/pgrep',
   systemApp: 'system_app="/Applications/Agent Guard.app"',
   piSearch: 'pi_roots=(/opt/homebrew /usr/local) pi_path=$PATH',
   dscl: 'typeset -r DSCL_BIN="/usr/bin/dscl"',
@@ -136,9 +135,6 @@ const testPoint = 'test_point() { case " ${AG_TEST_POINT:-} " in (*" kill:$1 "*)
 // Boot time: AG_TEST_BOOT_TIME when set (a non-number is a failed lookup); else the
 // production body, which follows under another name.
 const bootTime = 'boot_time() { if (( ${+AG_TEST_BOOT_TIME} )); then [[ $AG_TEST_BOOT_TIME == <-> ]] || return 1; REPLY=$AG_TEST_BOOT_TIME; return 0; fi; ag_test_real_boot_time; }; ag_test_real_boot_time() {';
-// The process check's pgrep: exits AG_TEST_PGREP, default 1 (no such process), so a
-// real OpenCode on the test Mac does not matter; AG_TEST_PGREP=real runs pgrep.
-const pgrep = 'local pgrep=ag_test_pgrep; ag_test_pgrep() { [[ ${AG_TEST_PGREP:-1} == real ]] && { /usr/bin/pgrep "$@"; return }; return ${AG_TEST_PGREP:-1} }';
 // The Pi harness looks for a Pi or OMP CLI only in the folders AG_TEST_PI_ROOTS
 // names and on AG_TEST_PI_PATH, none by default, besides the disposable home. The
 // preamble's directory-service lookup names home, and its pinned PATH has only the
@@ -148,7 +144,6 @@ const piPath = 'PATH="/usr/bin:/bin:/usr/sbin:/sbin"';
 
 function isolateInstaller(tree) {
   const file = join(tree, 'installer/lib.zsh');
-  replaceOnce(file, seams.pgrep, pgrep);
   replaceOnce(file, seams.systemApp, 'system_app="$home/SystemApplications/Agent Guard.app"');
 }
 
