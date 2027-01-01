@@ -604,6 +604,26 @@ try {
     });
   }
 
+  // Difference 24.
+  {
+    const a = account('guard-copy');
+    const conf = join(a.home, '.config/pi-sandbox-guard/executables.conf');
+    const bind = (path) => writeFileSync(conf, `pi=${path}\nomp=${path}\n`);
+    check('difference 24: a copy of the launcher is refused, and a native program that holds the name runs', () => {
+      const copy = join(run, 'runtime/launcher-copy');
+      copyFileSync(join(a.bin, 'pi'), copy);
+      bind(copy);
+      refused(session(a, ['/usr/bin/true'], { runtime: 'omp' }), 'launcher copy', /no longer usable/);
+      const source = join(run, 'runtime/native.c'), native = join(run, 'runtime/native');
+      writeFileSync(source, '#include <stdio.h>\nint main(void) { puts("native pi-sandbox-guard"); return 0; }\n');
+      execFileSync('/usr/bin/cc', ['-o', native, source]);
+      bind(native);
+      const r = session(a, [], { runtime: 'omp' });
+      allowed(r, 'native program');
+      assert.match(r.stdout, /native pi-sandbox-guard/);
+    });
+  }
+
   // Difference 17: the checker's session copy, built before the sandbox applies.
   {
     const a = account('checker');
