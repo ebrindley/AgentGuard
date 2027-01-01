@@ -9,7 +9,8 @@ extension AppController {
             bringOpenCodeToFront()
             return
         }
-        guard !launchActive else { return }
+        // The launch under way takes them, as it does folders dropped meanwhile.
+        guard !launchActive else { pendingProjects += projects; return }
         launchActive = true
         launchOpened = false
         stopRequested = false
@@ -25,6 +26,7 @@ extension AppController {
         launchTask?.cancel()
         openWatch?.cancel()
         launchActive = false
+        pendingProjects = []
         if let waiting = updateAnswer {
             updateAnswer = nil
             waiting.resume(returning: false)
@@ -60,7 +62,7 @@ extension AppController {
         guard await agentGuardUpdateStep(), !Task.isCancelled else { return }
         launch.complete(through: 0)
 
-        var projects = projects
+        var projects = withPending(projects)
         if projects.isEmpty, await engine.projectQuery() == "ask" {
             launch.activate(1)
             guard let folder = await Pickers.chooseFolder(
@@ -74,8 +76,14 @@ extension AppController {
             projects = [folder.path]
         }
         guard !Task.isCancelled else { return }
+        projects = withPending(projects)
         lastProjects = projects
         await runLauncher(projects: projects)
+    }
+
+    /// `projects` and the folders dropped on the Dock icon since the launch began.
+    private func withPending(_ projects: [String]) -> [String] {
+        takePending().reduce(into: projects) { if !$0.contains($1) { $0.append($1) } }
     }
 
     // MARK: Row 1: Agent Guard updates
@@ -176,6 +184,8 @@ extension AppController {
 
     private func runBundledInstaller(_ bundled: BundledEngine) async -> Bool {
         let child = StreamingProcess()
+        bundledInstaller = child
+        defer { bundledInstaller = nil }
         var log = LauncherDiagnostics()
         var status: Int32 = -1
         do {
@@ -206,14 +216,13 @@ extension AppController {
 
     private func runLauncher(projects: [String]) async {
         launch.activate(1)
-        let mode = OpenDetector.mode(for: try? await engine.status())
         // Nothing below suspends before the launcher starts, so a launch
         // cancelled up to here never spawns it.
         guard !Task.isCancelled, launchActive else { return }
         let startedAt = Date()
         // OpenCode processes that exist before the launch are not this launch's.
         let detector = OpenDetector(
-            mode: mode, openingAt: startedAt, launchedAt: startedAt,
+            openingAt: startedAt, launchedAt: startedAt,
             snapshot: Set(OpenCodeProcesses.current().map(\.pid)))
         launchDetector = detector
         ownedOpenCode = []
@@ -284,13 +293,13 @@ extension AppController {
     /// and shows the launcher's output; the wait goes on.
     private func waitUntilOpen(_ child: StreamingProcess, detector launchDetector: OpenDetector) async {
         let detector = OpenDetector(
-            mode: launchDetector.mode, openingAt: Date(), launchedAt: launchDetector.launchedAt,
+            openingAt: Date(), launchedAt: launchDetector.launchedAt,
             snapshot: launchDetector.snapshot)
         var showingStill = false
         while !Task.isCancelled {
             let current = OpenCodeProcesses.current()
             claim(current, launcher: child)
-            let verdict = detector.verdict(now: Date(), launcherRunning: child.isRunning, current: current)
+            let verdict = detector.verdict(now: Date(), current: current)
             switch verdict {
             case .open:
                 if child.isRunning { didOpen() }
@@ -320,6 +329,7 @@ extension AppController {
         guard !launchOpened else { return }
         launchOpened = true
         launchActive = false
+        pendingProjects = []
         launch.problem = nil
         launch.setDetail(3, nil)
         launch.complete(through: 3)

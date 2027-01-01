@@ -44,8 +44,13 @@ final class AppController {
     @ObservationIgnored var lastProjects: [String] = []
     @ObservationIgnored var updateAnswer: CheckedContinuation<Bool, Never>?
     @ObservationIgnored var blockWatcher: BlockWatcher?
-    @ObservationIgnored private var pendingProjects: [String] = []
+    /// Folders dropped on the Dock icon that no launch has taken yet.
+    @ObservationIgnored var pendingProjects: [String] = []
     @ObservationIgnored private var started = false
+    @ObservationIgnored private var setup: SetupModel?
+    /// The installer that runs when a launch finds an older engine.
+    @ObservationIgnored var bundledInstaller: StreamingProcess?
+    @ObservationIgnored private var savingUpdateSetting: Task<Void, Never>?
 
     private init() {
         engine = EngineClient(paths: paths)
@@ -80,7 +85,7 @@ final class AppController {
         }
     }
 
-    private func takePending() -> [String] {
+    func takePending() -> [String] {
         defer { pendingProjects = [] }
         return pendingProjects
     }
@@ -170,6 +175,7 @@ final class AppController {
 
     func showSetup() {
         let model = SetupModel(paths: paths, bundled: bundled) { [weak self] in self?.setupFinished() }
+        setup = model
         windows.shouldClose["setup"] = { !model.isInstalling }
         windows.present(id: "setup", title: "Set Up Agent Guard", size: NSSize(width: 600, height: 560)) {
             SetupView(model: model)
@@ -179,10 +185,14 @@ final class AppController {
     private func setupFinished() {
         // Start the launch first, so the app is never without a window or a launch.
         beginLaunch(projects: takePending())
+        setup = nil
         windows.close("setup")
     }
 
     func showSplash() {
+        // Closing the splash cancels the launch, which must not happen while the
+        // installer runs. Quitting asks first and leaves the splash open.
+        windows.shouldClose["splash"] = { [weak self] in self?.bundledInstaller?.isRunning != true }
         windows.didClose["splash"] = { [weak self] in self?.splashClosed() }
         windows.present(id: "splash", title: "Agent Guard", size: NSSize(width: 380, height: 280), chrome: .splash) {
             SplashView(model: self.launch, controller: self)
@@ -328,6 +338,20 @@ final class AppController {
     /// a pipe this app holds, and a closed pipe would break it. The launcher gets
     /// SIGTERM and up to 15 seconds to stop OpenCode and its server.
     func terminationReply() -> NSApplication.TerminateReply {
+        if let installer = [setup?.process, bundledInstaller].compactMap(\.self).first(where: \.isRunning) {
+            guard !Alerts.ask(
+                "Agent Guard is still installing", "If you quit now, the installation stops partway and may have to run again.",
+                yes: "Keep Installing", no: "Quit Anyway") else { return .terminateCancel }
+            launchTask?.cancel()
+            launchActive = false
+            Task {
+                await installer.stop(timeout: 15)
+                // The installer can finish, and a launch begin, while the question is open.
+                await stopLauncher()
+                NSApp.reply(toApplicationShouldTerminate: true)
+            }
+            return .terminateLater
+        }
         guard openCodeRunning || launcher != nil else { return .terminateNow }
         if openCodeRunning {
             let alert = NSAlert()
@@ -355,8 +379,20 @@ final class AppController {
 
     // MARK: Preferences
 
-    /// The engine's own switch also gates OpenCode Desktop updates in app mode.
-    func updatePreferenceChanged(_ on: Bool) {
-        Task { try? await engine.setUpdateCheck(on) }
+    /// Saves the update setting in the engine too, whose own switch also gates
+    /// OpenCode Desktop updates in app mode. The next launch takes the engine's
+    /// value, so a failure is shown and the switch goes back.
+    func setAutoUpdate(_ on: Bool) {
+        UserDefaults.standard.set(on, forKey: Preferences.autoUpdate)
+        let previous = savingUpdateSetting
+        savingUpdateSetting = Task {
+            await previous?.value
+            do {
+                try await engine.setUpdateCheck(on)
+            } catch {
+                if Preferences.autoUpdateEnabled == on { UserDefaults.standard.set(!on, forKey: Preferences.autoUpdate) }
+                Alerts.show("The update setting was not saved", error.localizedDescription, style: .warning)
+            }
+        }
     }
 }
