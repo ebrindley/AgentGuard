@@ -61,7 +61,9 @@ fails=0
 pass() { print -r -- "ok   $*" }
 fail() { print -r -- "FAIL $*"; fails=$((fails + 1)) }
 check() { local name=$1; shift; if "$@" >/dev/null 2>&1; then pass "$name"; else fail "$name"; fi }
-expect() { local want=$1 name=$2; shift 2; "$@" >/dev/null 2>&1; local rc=$?; if [[ ( $want == ok && $rc == 0 ) || ( $want == no && $rc != 0 ) ]]; then pass "$name"; else fail "$name (rc $rc)"; fi }
+# expect ok|no|STATUS NAME COMMAND...: sandbox-exec exits 71 when it may not run the
+# program, which tells a denial from a program that ran and failed.
+expect() { local want=$1 name=$2; shift 2; "$@" >/dev/null 2>&1; local rc=$?; if [[ ( $want == ok && $rc == 0 ) || ( $want == no && $rc != 0 ) || $want == $rc ]]; then pass "$name"; else fail "$name (rc $rc)"; fi }
 
 # Startup files, configs and rule.json before the install. OpenCode Guard's PATH
 # blocks, rulebook and plugin are added only after the last install, which would
@@ -274,9 +276,9 @@ expect ok "write project tui.json"        sb /usr/bin/touch "$home/Projects/app/
 expect no "write symlinked bash_login"    sb /bin/sh -c "echo x >> '$home/Projects/dotfiles/bash_login'"
 expect ok "write symlinked project config target" sb /bin/sh -c "echo '{}' > '$home/Projects/dotfiles/oc.json'"
 expect no ".opencode/.gitignore in READ ONLY" sb /bin/sh -c ": > '$home/Projects/archive/.opencode/.gitignore'"
-expect no "exec open"                     sb /usr/bin/open -h
-expect no "exec codesign"                 sb /usr/bin/codesign -h
-expect no "exec diskutil"                 sb /usr/sbin/diskutil list
+expect 71 "exec open"                     sb /usr/bin/open -h
+expect 71 "exec codesign"                 sb /usr/bin/codesign -h
+expect 71 "exec diskutil"                 sb /usr/sbin/diskutil list
 /bin/mkdir -p "$home/.ssh" "$home/.aws"
 print data > "$home/.ssh/id_test"; print data > "$home/.aws/credentials"
 print data > "$home/Projects/app/.env"; print data > "$home/Projects/app/.env.example"

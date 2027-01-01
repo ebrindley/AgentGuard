@@ -114,8 +114,9 @@ of a separate inspection failure.
 Managed launches add one child-exit signal handler to end the client and its
 original service together; the filesystem and command policy is unchanged.
 Full validation runs five macOS jobs: its suites and Pi migration jobs on macOS
-15 and 26, and an installers job on macOS 26 that runs `test/install.sh` and
-`test/migrate.sh` apart from the macOS 26 suites, so that both finish sooner.
+15 and 26, and an installers job on macOS 26 that runs `test/install.sh`,
+`test/migrate.sh` and the app's Swift package tests apart from the macOS 26
+suites, so that both finish sooner.
 GitHub runs at most five macOS jobs at a time. The suites jobs include the
 OpenCode V2 checks. Its `full-tests` aggregate requires all of them. Its
 suites job also runs the offline scopes of `script/test`, including
@@ -313,9 +314,9 @@ checkout's tags; fetch tags first. `agent-guard update` offers only a higher
 version, so a version dated ahead of the calendar hides the dated versions before
 it. `2026.11.14` to `2026.11.19` were published on 2026-11-13 and withdrawn; a
 release on one of those dates takes a counter of at least 1, which the script
-applies. Before building a stable release, check the release named in the
-[user guide](USAGE.md), [skills guide](SKILLS.md) and [security policy](../SECURITY.md)
-against the release commit, and update any affected claims.
+applies. Change the [user guide](USAGE.md), [skills guide](SKILLS.md) and
+[security policy](../SECURITY.md) in the pull request that changes what they
+describe; they name no release.
 
 ```sh
 scripts/release.sh [--dev] [--out DIR] 0.2.0

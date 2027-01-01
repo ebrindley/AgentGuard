@@ -70,6 +70,12 @@ jobs:
       - name: "@project in the Guard List"
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: node test/project.mjs
+      - name: Status and detection
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: node test/status.mjs
+      - name: Guard List commands
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: node test/guard-list.mjs
       - if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: node test/peers.mjs
       - if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
@@ -141,6 +147,9 @@ jobs:
           opencode --version
       - if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: zsh test/install.sh
+      - name: Swift package tests
+        if: ${{ !cancelled() }}
+        run: swift test --package-path app
       # The migration suite makes its OpenCode Guard installs with OpenCode Guard's own
       # unmodified installer, which stops on macOS 15: its `plutil -remove CFBundleIconName`
       # finds no such key in the app osacompile builds there.
