@@ -84,7 +84,7 @@ pi_doctor() {
   ag_pi_conf_get omp; omp_rec=$REPLY
   ag_pi_conf_get node; node_rec=$REPLY
   if [[ ${AGENT_GUARD_GATE:-} == 1 ]]; then
-    for rt rec in pi "$pi_rec" omp "$omp_rec"; do
+    for rt rec in pi "$pi_rec" omp "$omp_rec" node "$node_rec"; do
       ag_pi_runtime_removed "$rt" "$rec" && removed[$rt]=$rec
     done
   fi
@@ -235,6 +235,10 @@ pi_doctor() {
       fi
       if (( ${+removed[$rt]} )); then
         pi_doctor_say "skip $rt --version: recorded executable removed; keeping its binding"
+        continue
+      fi
+      if [[ $rt == pi ]] && (( ${+removed[node]} )); then
+        pi_doctor_say "skip pi --version: recorded Node removed; keeping its binding"
         continue
       fi
       out=$(cd "$work/project" && ag_bounded 20 /usr/bin/env "PI_PROJECT=$work/project" "$p" --version 2>"$work/$rt.err")

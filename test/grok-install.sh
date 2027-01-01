@@ -136,6 +136,20 @@ removed_runtime() {
   ag uninstall
   (( $? == 0 )) && [[ ! -e $engine && -L $lb/grok && $(/usr/bin/readlink "$lb/grok") == "$original" ]] &&
     pass 'uninstall restores the original dangling vendor link' || { fail 'uninstall after removing Grok'; show }
+  label='deleted Grok, link included'
+  restore fresh
+  boot || { fail 'install'; show; return }
+  save installed
+  /bin/rm -r -- "$grok" "$lb/grok"
+  ag update --to v0.0.2 --no-prompt
+  (( $? == 0 )) && /usr/bin/jq -e '.tag == "v0.0.2"' "$state/stamp.json" >/dev/null && [[ $(/usr/bin/readlink "$lb/grok") == "$engine/bin/grok" ]] &&
+    pass 'the update goes through and puts the guard link back' || { fail 'update after deleting Grok and its link'; show }
+  restore installed
+  /bin/rm -r -- "$grok" "$lb/grok"
+  print -r -- 'not ours' > "$lb/grok"
+  ag update --to v0.0.2 --no-prompt
+  (( $? != 0 )) && [[ $(<"$lb/grok") == 'not ours' ]] && /usr/bin/jq -e '.tag == "v0.0.1"' "$state/stamp.json" >/dev/null &&
+    pass 'an unknown file at the link still stops the update, unchanged' || { fail 'update with an unknown file at the link'; show }
 }
 
 label=install
