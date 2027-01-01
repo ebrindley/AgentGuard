@@ -128,9 +128,9 @@ grok_args() {
   export GROK_SANDBOX=off GROK_DISABLE_AUTOUPDATER=1
 }
 
-# Peer and nested launches inherit confinement and cannot prepare protected
-# checker state. Keep diagnostics on stderr for stdio clients.
-grok_checker_warning() {
-  local message="WARNING: $1. Treat shell commands and repository deletions as potentially unchecked."
-  if [[ ${2:-} == launch ]]; then note "$message"; else print -ru2 -- "agent-guard: $message"; fi
+# Agent Guard has no command checker for Grok. A standalone launch also records the
+# warning in its launch log; the others keep it on stderr, for stdio clients.
+grok_checker_warning() {  # [launch]
+  local message="WARNING: Grok runs without Agent Guard's shell checker. Treat shell commands and repository deletions as unchecked."
+  if [[ ${1:-} == launch ]]; then note "$message"; else print -ru2 -- "agent-guard: $message"; fi
 }

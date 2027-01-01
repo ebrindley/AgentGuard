@@ -1,6 +1,8 @@
 Third-party notices for engine/vendor
 
 cc-safety-net 2.9.1 is covered by cc-safety-net/LICENSE.
+Only the files Agent Guard loads are included: dist/index.js, dist/api.js,
+dist/pi/index.js and the chunks they import.
 
 Local matcher change: V2 rulebooks accept `git_restore_worktree: true` in
 `match`. It requires a non-terminal Git restore that modifies the worktree,

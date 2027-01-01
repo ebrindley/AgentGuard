@@ -259,7 +259,7 @@ if [[ -n $inside ]]; then
     fi
   else
     $args_hook "$@" || fail "$REPLY"
-    [[ $harness != grok ]] || grok_checker_warning "This nested Grok launch runs without Agent Guard's shell checker"
+    [[ $harness != grok ]] || grok_checker_warning
     set -- "${reply[@]}"
   fi
   exec "$cli" "$@"
@@ -1043,7 +1043,7 @@ case $mode in
       next_cli || fail "${cli_names[1]} not found"
       cli=$REPLY
       $args_hook "$@" || fail "$REPLY"
-      [[ $harness != grok ]] || grok_session_checker "${reply[@]}"
+      if [[ $harness == grok && ! ( $#reply == 3 && $reply[3] == (--version|-v|--help|-h) ) ]]; then grok_checker_warning launch; fi
       set -- -D GUI=0 "$cli" "${reply[@]}"
     fi
     ;;
