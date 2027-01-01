@@ -180,12 +180,15 @@ configuration, the OMP runtime folders the profile lists, `~/.npm`, `~/.cache`
 and `~/Library/Caches`. It cannot write Pi's or OMP's configuration, extensions,
 packages, downloaded tools, skills or system prompts, a project's `.pi` and `.omp` folders or the
 extension, hook and tool folders OMP loads from `.claude`, `.codex`, `.gemini`
-and `.opencode`, the project's active Git hooks, or credential paths. It cannot
+and `.opencode`, the project's active Git hooks, hooks in any other `.git/hooks`
+folder apart from Git's inert `*.sample` files, `.env` files, or credential
+paths. It cannot
 read `~/.ssh`, `~/.aws/credentials`, `~/.aws/config`, `~/.docker/config.json`,
 `~/.kube/config`, `~/.gnupg`, `~/.config/gh`, `~/.config/gcloud`, Git's credential
 stores, `~/.netrc`, `~/.npmrc`, `~/.secrets`, `.env` files anywhere or the
 event log of the retired analyzer, `~/.pi/agent/security-events.log`, which nothing
-writes now. The launcher refuses a project that is too broad or sensitive,
+writes now. `.env.example`, `.env.sample` and `.env.template` are ordinary files.
+The launcher refuses a project that is too broad or sensitive,
 or that contains the launcher folder or `~/.local/bin`. The full 7ad441f
 policy is in pi-sandbox-guard's
 [SECURITY.md](https://github.com/ebrindley/pi-sandbox-guard/blob/7ad441f51c249eafe6f92d16e92d2fbf37622d67/SECURITY.md)
@@ -443,9 +446,9 @@ Pi and OMP use the adopted project profile and cc-safety-net shell checker.
   calls. See [direct launches](docs/OPERATIONS.md#running-pi-or-omp-without-the-guard).
 - **Only shell commands are checked in-process.** The checker sees `bash`
   commands, not file tools such as `read`, `edit` and `write`, or other tools.
-  Seatbelt denies reads of `.env` and `.env.*`, including example, sample and
-  template files. This project-wide rule covers reads. Writes follow the normal
-  project and protected-path rules. The profile treats `~/.aws`,
+  Seatbelt denies reads and writes of `.env` and `.env.*` other than
+  `.env.example`, `.env.sample` and `.env.template`, so create a project's `.env`
+  outside the session. The profile treats `~/.aws`,
   `~/.config/gcloud` and `~/.azure` differently, and the cloud login switches do
   not apply to it; see [Cloud logins](#cloud-logins). A file tool can
   still read a secret kept in another name, such as `secrets.json` or a `.pem`
@@ -501,14 +504,16 @@ Pi and OMP use the adopted project profile and cc-safety-net shell checker.
   only through the guard, so such instructions are followed only by a later
   guarded session.
 - **Anything in the project can be changed or deleted,** including build scripts
-  and `.git/config`. The active Git hooks are write-denied as resolved at launch,
-  but a session can point `core.hooksPath` at a folder it can write, whose hooks
+  and `.git/config`. Hooks in every `.git/hooks` folder, a submodule's included,
+  and the active Git hooks folder resolved at launch are write-denied, so hook
+  managers such as husky, lefthook and pre-commit cannot install hooks there from a
+  session. A session can point `core.hooksPath` at a folder it can write, whose hooks
   then run at the next `git` run outside the guard; the checker denies a
   `git config` command that sets it. Review changes before running them
   outside the guard. Not planned.
-  The default `.git/hooks` directory node is writable for `git init`, so a
+  A `.git/hooks` directory node is writable for `git init`, so a
   session can also replace that directory with a prepared hooks folder. Direct
-  writes to active hook files remain denied.
+  writes to hook files remain denied.
 - **Credential denies cover named paths.** With `~/.ssh` linked into a project,
   access through `~/.ssh` remains denied, but direct access to the project target
   is not covered by that deny. Keep credential content outside writable roots.
@@ -575,7 +580,8 @@ For Pi and OMP:
   `~/.npm`, `~/.cache` and `~/Library/Caches`;
 - write what the profile denies there: Pi's or OMP's configuration, extensions or
   packages, a project's `.pi` or `.omp` folder or the other agent folders the
-  profile protects, the project's active Git hooks, or a credential path;
+  profile protects, the project's active Git hooks or those in another
+  `.git/hooks` folder, a `.env` file, or a credential path;
 - read a credential path the profile denies, a `.env` file or the old analyzer log;
 - change Agent Guard's files, OpenCode's configuration, `~/.cc-safety-net`,
   `~/Library/LaunchAgents`, a shell startup file or its link target, or

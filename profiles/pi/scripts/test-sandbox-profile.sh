@@ -289,6 +289,19 @@ deny sb "SECURITY: default .git/hooks write ALLOWED while ACTIVE_HOOKS is out-of
 check
 ACTIVE_HOOKS="$PROJ/.git/hooks"
 
+# 1e2. Repositories below the project and clones in temp: their hooks are denied
+# for every name, in submodules too, while Git's scaffolding still works.
+check
+NESTED="$PROJ/vendor/nested" CLONE="$FAKETMP/clone"
+mkdir -p "$NESTED/.git/modules/sub/hooks" "$CLONE"
+for repo in "$NESTED" "$CLONE"; do
+  allow sb "repository setup denied: $repo" "" \
+    /bin/sh -c "mkdir -p '$repo/.git/hooks' && echo x > '$repo/.git/hooks/pre-commit.sample' && echo x > '$repo/.git/config'"
+  deny sb "SECURITY: hook write ALLOWED in $repo" "2>&5" /bin/sh -c "echo x > '$repo/.git/hooks/pre-commit'"
+done
+deny sb "SECURITY: nested repository's submodule hook write ALLOWED" "2>&5" \
+  /bin/sh -c "echo x > '$NESTED/.git/modules/sub/hooks/post-checkout'"
+
 # 1f. Project agent config that Pi/OMP load at the next start (extensions,
 # settings, system prompts, OMP hooks/tools/MCP) — same persistence class as
 # git hooks. Pi/OMP read these from the launch cwd (OMP also from ancestors), so
@@ -452,6 +465,13 @@ deny sb "SECURITY: ~/.config/git/credentials read ALLOWED" ">&5 2>&5" \
 deny sb "SECURITY: project .env read ALLOWED" ">&5 2>&5" /bin/sh -c "cat '$PROJ/.env'"
 allow sb "project .pem read DENIED (over-restriction; legit project files must be readable)" ">&5 2>&5" \
   /bin/sh -c "cat '$PROJ/server.pem'"
+# .env files are not writable either; the committed templates are ordinary files.
+deny sb "SECURITY: project .env overwrite ALLOWED" "2>&5" /bin/sh -c "echo x > '$PROJ/.env'"
+deny sb "SECURITY: project .env.local create ALLOWED" "2>&5" /bin/sh -c "echo x > '$PROJ/.env.local'"
+deny sb "SECURITY: .env replace by rename ALLOWED" "2>&5" \
+  /bin/sh -c "echo x > '$PROJ/env-new' && mv -f '$PROJ/env-new' '$PROJ/.env'"
+allow sb ".env.example write or read denied" ">&5" \
+  /bin/sh -c "echo x > '$PROJ/.env.example' && cat '$PROJ/.env.example'"
 # 5. write-deny symmetry for poisonable credential files + security log privacy:
 #    ~/.netrc must not be writable (poisoned creds fire on next unsandboxed run);
 #    the analyzer's security log (full command text) appendable but NOT readable.

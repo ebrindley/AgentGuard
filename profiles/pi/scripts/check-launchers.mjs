@@ -468,6 +468,13 @@ function checkProfile(path, { required }) {
     '(literal (string-append (param "HOME") "/.netrc"))',
     '(literal (string-append (param "HOME") "/.npmrc"))',
     '(subpath (string-append (param "HOME") "/.secrets"))',
+    `(deny file-write*
+       (require-all
+         (regex #"/\\.env($|\\.)")
+         (require-not (regex #"/\\.env\\.(example|sample|template)$")))
+       (require-all
+         (regex #"\\.git/(hooks|modules/.+/hooks)/")
+         (require-not (regex #"/hooks/[^/]*\\.sample$"))))`,
   ];
   // Hooks subtrees denied above; git init / submodule-init minimum re-allowed:
   // default hooks dir node + *.sample, plus submodule hooks dir nodes + *.sample.
@@ -507,7 +514,9 @@ function checkProfile(path, { required }) {
       (subpath (string-append (param "HOME") "/.secrets"))
       (subpath (string-append (param "HOME") "/.config/gcloud"))
       (literal (string-append (param "HOME") "/.pi/agent/security-events.log"))
-      (regex #"/\\.env($|\\.)"))
+      (require-all
+        (regex #"/\\.env($|\\.)")
+        (require-not (regex #"/\\.env\\.(example|sample|template)$"))))
   `;
 
   if (!profile.includes('(param "ACTIVE_HOOKS")')) {

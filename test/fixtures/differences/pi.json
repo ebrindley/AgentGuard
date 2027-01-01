@@ -1,7 +1,7 @@
 {
   "source": "pi-sandbox-guard",
   "commit": "7ad441f",
-  "reason": "profiles/pi began as pi-sandbox-guard 7ad441f's Pi profile and is maintained in this repository (docs/DESIGN.md section 15, decision D17). The differences are the changes Agent Guard made to it, numbered as code comments cite them. test/pi-launch.mjs tests differences 1 to 5, 7, 9, 13 and 18, test/pi-commands.sh difference 6 and profiles/pi/test/checker.mjs difference 17.",
+  "reason": "profiles/pi began as pi-sandbox-guard 7ad441f's Pi profile and is maintained in this repository (docs/DESIGN.md section 15, decision D17). The differences are the changes Agent Guard made to it, numbered as code comments cite them. test/pi-launch.mjs tests differences 1 to 5, 7, 9, 13, 18 and 23, test/pi-commands.sh difference 6 and profiles/pi/test/checker.mjs difference 17.",
   "differences": [
     {
       "id": 1,
@@ -117,6 +117,11 @@
       "id": 22,
       "change": "The bind command removes only matching outer quotes when reading executable paths. A literal trailing quote survives display, validation and re-binding.",
       "files": ["scripts/bind-executable.sh"]
+    },
+    {
+      "id": 23,
+      "change": "The engine's rules for .env files, Git hooks and terminal devices. Writes to .env and .env.* are denied as reads already were, and .env.example, .env.sample and .env.template can be read and written. Hooks are write-denied in every repository a session can write, nested checkouts and clones in temp included, apart from Git's inert *.sample files; the earlier rules cover only the project's own hooks, its submodules' and the active hooks folder. /dev/ptmx, /dev/dtracehelper and all of /dev/fd are writable, so programs that open a pseudo-terminal and shell process substitution work.",
+      "files": ["sandbox/pi-sandbox.sb"]
     }
   ],
   "test_notes": [
@@ -125,13 +130,13 @@
   "test_edits": [
     {
       "file": "scripts/test-sandbox-profile.sh",
-      "differences": [1, 4, 9, 12, 13],
-      "change": "sb, sb_omp and sb_pi_relocated pass the profile's AG_* parameters with inert values (the cache roots as HOME/.cache), read from the profile, since a missing parameter stops the profile from compiling. The relocated Pi fixture creates its root before confinement, as the launcher does, so the root pin does not deny first-launch runtime setup. check_user_state_protection also checks mcp.json, bin and tools at each Pi and OMP state root, probing every target for create before writing them for the modify and read probes. Probes run in batches, one sandbox-exec for each runner and ACTIVE_HOOKS value between host-side fixture changes, each probe still its own command under the profile; a probe that does not report its status fails the script."
+      "differences": [1, 4, 9, 12, 13, 23],
+      "change": "sb, sb_omp and sb_pi_relocated pass the profile's AG_* parameters with inert values (the cache roots as HOME/.cache), read from the profile, since a missing parameter stops the profile from compiling. The relocated Pi fixture creates its root before confinement, as the launcher does, so the root pin does not deny first-launch runtime setup. check_user_state_protection also checks mcp.json, bin and tools at each Pi and OMP state root, probing every target for create before writing them for the modify and read probes. Probes run in batches, one sandbox-exec for each runner and ACTIVE_HOOKS value between host-side fixture changes, each probe still its own command under the profile; a probe that does not report its status fails the script. Hook writes are also checked in a nested repository and a clone in temp, and .env writes and templates in the project."
     },
     {
       "file": "scripts/check-launchers.mjs",
-      "differences": [18],
-      "change": "The launcher check no longer requires executable_under_sandbox_write_root, which the launcher used only to validate the guard Node binding."
+      "differences": [18, 23],
+      "change": "The launcher check no longer requires executable_under_sandbox_write_root, which the launcher used only to validate the guard Node binding. The profile check requires difference 23's read exception and write denies."
     },
     {
       "file": "test/shim.mjs",
