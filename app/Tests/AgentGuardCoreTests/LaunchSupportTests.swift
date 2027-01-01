@@ -46,49 +46,42 @@ private func record(_ d: inout LauncherDiagnostics, _ line: String) { d.record(l
     private func proc(_ pid: Int32, started: Date? = nil) -> OpenCodeProcess { OpenCodeProcess(pid: pid, started: started) }
 
     @Test func aPIDThatWasAlreadyRunningIsNotOurs() {
-        let d = OpenDetector(mode: .desktopApp, openingAt: t0, snapshot: [100, 200])
-        #expect(d.verdict(now: t0.addingTimeInterval(5), launcherRunning: true, current: [proc(100), proc(200)]) == .waiting)
-        #expect(d.verdict(now: t0.addingTimeInterval(5), launcherRunning: true, current: []) == .waiting)
+        let d = OpenDetector(openingAt: t0, snapshot: [100, 200])
+        #expect(d.verdict(now: t0.addingTimeInterval(5), current: [proc(100), proc(200)]) == .waiting)
+        #expect(d.verdict(now: t0.addingTimeInterval(5), current: []) == .waiting)
     }
 
     @Test func aNewPIDMeansOpen() {
-        let d = OpenDetector(mode: .desktopApp, openingAt: t0, snapshot: [100])
-        #expect(d.verdict(now: t0.addingTimeInterval(5), launcherRunning: true, current: [proc(100), proc(4321)]) == .open)
+        let d = OpenDetector(openingAt: t0, snapshot: [100])
+        #expect(d.verdict(now: t0.addingTimeInterval(5), current: [proc(100), proc(4321)]) == .open)
         #expect(d.newProcesses(in: [proc(100), proc(4321)]) == [proc(4321)])
     }
 
     @Test func aReusedPIDThatStartedAfterTheLaunchCounts() {
-        let d = OpenDetector(mode: .desktopApp, openingAt: t0, launchedAt: t0, snapshot: [100])
+        let d = OpenDetector(openingAt: t0, launchedAt: t0, snapshot: [100])
         #expect(d.isNew(proc(100, started: t0.addingTimeInterval(3))))
         #expect(!d.isNew(proc(100, started: t0.addingTimeInterval(-3600))))
     }
 
     @Test func withoutASnapshotTheStartTimeDecides() {
-        let d = OpenDetector(mode: .desktopApp, openingAt: t0, launchedAt: t0, snapshot: nil)
+        let d = OpenDetector(openingAt: t0, launchedAt: t0, snapshot: nil)
         #expect(d.isNew(proc(7, started: t0.addingTimeInterval(2))))
         #expect(!d.isNew(proc(7, started: t0.addingTimeInterval(-60))))
         #expect(!d.isNew(proc(7, started: nil)))
     }
 
     @Test func desktopNeverBecomesOpenOnATimeout() {
-        let d = OpenDetector(mode: .desktopApp, openingAt: t0, snapshot: [100])
+        let d = OpenDetector(openingAt: t0, snapshot: [100])
         let old = [proc(100)]
-        #expect(d.verdict(now: t0.addingTimeInterval(59), launcherRunning: true, current: old) == .waiting)
-        #expect(d.verdict(now: t0.addingTimeInterval(60), launcherRunning: true, current: old) == .stillStarting)
-        #expect(d.verdict(now: t0.addingTimeInterval(600), launcherRunning: true, current: old) == .stillStarting)
+        #expect(d.verdict(now: t0.addingTimeInterval(59), current: old) == .waiting)
+        #expect(d.verdict(now: t0.addingTimeInterval(60), current: old) == .stillStarting)
+        #expect(d.verdict(now: t0.addingTimeInterval(600), current: old) == .stillStarting)
         // It can still open later.
-        #expect(d.verdict(now: t0.addingTimeInterval(600), launcherRunning: true, current: old + [proc(555)]) == .open)
-    }
-
-    @Test func cliIsOpenWhenTheLauncherKeepsRunningAfterOpening() {
-        let d = OpenDetector(mode: .cli, openingAt: t0, snapshot: [])
-        #expect(d.verdict(now: t0.addingTimeInterval(1), launcherRunning: true, current: []) == .waiting)
-        #expect(d.verdict(now: t0.addingTimeInterval(2), launcherRunning: true, current: []) == .open)
-        #expect(d.verdict(now: t0.addingTimeInterval(5), launcherRunning: false, current: []) == .waiting)
+        #expect(d.verdict(now: t0.addingTimeInterval(600), current: old + [proc(555)]) == .open)
     }
 
     @Test func onlyNewProcessesDescendedFromOurLauncherAreOurs() {
-        let d = OpenDetector(mode: .desktopApp, openingAt: t0, snapshot: [100])
+        let d = OpenDetector(openingAt: t0, snapshot: [100])
         // 100 was open before. 200 descends from our launcher (pid 50). 300 is new but
         // has another parent: the user opened it from the Dock. A shared session proves nothing.
         let ours = d.ours(in: [proc(100), proc(200), proc(300)], launcher: 50, descends: { pid, ancestor in
@@ -97,8 +90,15 @@ private func record(_ d: inout LauncherDiagnostics, _ line: String) { d.record(l
         #expect(ours.map(\.pid) == [200])
     }
 
+    @Test func anOpenCodeThatReplacedTheLauncherProcessIsOurs() {
+        let d = OpenDetector(openingAt: t0, snapshot: [100])
+        let none: (Int32, Int32) -> Bool = { _, _ in false }
+        #expect(d.ours(in: [proc(50), proc(300)], launcher: 50, descends: none) == [proc(50)])
+        #expect(d.ours(in: [proc(100)], launcher: 100, descends: none).isEmpty)
+    }
+
     @Test func aProcessSeenToDescendIsStillOursAfterTheLauncherExits() {
-        let d = OpenDetector(mode: .desktopApp, openingAt: t0, snapshot: [100])
+        let d = OpenDetector(openingAt: t0, snapshot: [100])
         let seen = proc(200, started: t0.addingTimeInterval(4))
         let none: (Int32, Int32) -> Bool = { _, _ in false }
         #expect(d.ours(in: [seen], launcher: nil, owned: [seen], descends: none) == [seen])
@@ -109,26 +109,16 @@ private func record(_ d: inout LauncherDiagnostics, _ line: String) { d.record(l
     }
 
     @Test func aPreexistingOpenCodeIsNeverOurs() {
-        let d = OpenDetector(mode: .desktopApp, openingAt: t0, snapshot: [100])
+        let d = OpenDetector(openingAt: t0, snapshot: [100])
         let old = proc(100)
         let ours = d.ours(in: [old], launcher: 50, owned: [old], descends: { _, _ in true })
         #expect(ours.isEmpty)
     }
 
     @Test func withoutASnapshotNothingIsOurs() {
-        let d = OpenDetector(mode: .desktopApp, openingAt: t0, snapshot: nil)
+        let d = OpenDetector(openingAt: t0, snapshot: nil)
         let ours = d.ours(in: [proc(1, started: t0)], launcher: 50, descends: { _, _ in true })
         #expect(ours.isEmpty)
-    }
-
-    @Test func modeFollowsTheEnginesOpenCodeReport() {
-        func status(app: String?, cli: String?) -> EngineStatus {
-            EngineStatus(ok: true, opencode: OpenCodeStatus(cli: cli, cliVersion: nil, app: app, appVersion: nil, appRunning: false))
-        }
-        #expect(OpenDetector.mode(for: nil) == .desktopApp)
-        #expect(OpenDetector.mode(for: status(app: "/Applications/OpenCode.app", cli: "/usr/bin/opencode")) == .desktopApp)
-        #expect(OpenDetector.mode(for: status(app: nil, cli: "/usr/bin/opencode")) == .cli)
-        #expect(OpenDetector.mode(for: status(app: nil, cli: nil)) == .desktopApp)
     }
 }
 

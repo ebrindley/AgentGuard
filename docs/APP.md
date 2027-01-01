@@ -31,7 +31,10 @@ window is open, the app quits. Quitting Agent Guard while OpenCode is open asks
 first and quits OpenCode too, because OpenCode's output goes through a pipe the
 app holds. Quitting, or closing the splash before OpenCode opens, sends the
 launcher SIGTERM and waits up to 15 seconds for it to stop OpenCode and its
-server before SIGKILL. Agent Guard stops only the OpenCode its own launcher
+server before SIGKILL. Quitting while the installer runs asks first, with "Keep
+Installing" as the default; "Quit Anyway" stops the installer partway, and its
+next run finishes or undoes the change. The setup window and the splash cannot be
+closed until it ends. Agent Guard stops only the OpenCode its own launcher
 started. An OpenCode that was already open, or that you opened yourself meanwhile,
 is left alone, and quitting Agent Guard does not close it.
 
@@ -42,11 +45,10 @@ lists those PIDs before it starts the launcher, because the engine starts the
 OpenCode binary directly, outside Launch Services, so the app's launch date is
 not available. A PID that was listed before is not counted unless its process
 start time is after the launch began. The processes the app may stop are the new
-ones that descend from its launcher's PID through the parent chain (one seen to
+ones that are its launcher's own process, which OpenCode 1 Desktop replaces, or
+that descend from it through the parent chain (one seen to
 descend is remembered by PID and start time, for after the launcher exits). A
-shared session proves nothing. A CLI
-or V2 launch, which has no app, is open once the launcher has kept running two
-seconds after `opening`. With neither after 60 seconds the splash says "OpenCode is
+shared session proves nothing. Without such a process after 60 seconds the splash says "OpenCode is
 still starting" with the launcher's last output under "Show Details" and keeps
 waiting; it never says protected. A launcher that exits with a non-zero status
 after OpenCode opened, and that the app did not ask to stop, is shown as an error
@@ -65,7 +67,8 @@ lines go first; the latest error and the `opening` stage are always kept).
   Protected". There is no way to continue unprotected.
 - OpenCode not installed: the splash links to https://opencode.ai/download.
 - Folders dropped on the Dock icon open OpenCode with those folders as
-  `--project PATH` arguments, as the applet did.
+  `--project PATH` arguments, as the applet did. Folders dropped while the splash
+  checks for updates or asks for a project join that launch.
 - The app is installed in `/Applications/Agent Guard.app` when the account can
   write `/Applications` (an administrator can), else in
   `~/Applications/Agent Guard.app`, so that it can always replace itself when it

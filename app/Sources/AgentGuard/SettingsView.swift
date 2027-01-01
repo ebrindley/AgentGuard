@@ -27,8 +27,8 @@ struct SettingsView: View {
     var body: some View {
         Form {
             Section {
-                Toggle("Install updates automatically", isOn: $autoUpdate)
-                    .onChange(of: autoUpdate) { _, value in controller.updatePreferenceChanged(value) }
+                Toggle("Install updates automatically", isOn: Binding(
+                    get: { autoUpdate }, set: { controller.setAutoUpdate($0) }))
                 Toggle("Notify me when something is blocked", isOn: $notify)
             } footer: {
                 Text("Updates cover Agent Guard and OpenCode.")

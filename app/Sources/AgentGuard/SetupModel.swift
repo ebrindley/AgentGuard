@@ -54,7 +54,8 @@ final class SetupModel {
     var log = ""
     var showDetails = false
 
-    private var process: StreamingProcess?
+    /// The installer, while it runs.
+    private(set) var process: StreamingProcess?
 
     init(paths: AppPaths, bundled: BundledEngine?, onFinish: @escaping @MainActor () -> Void) {
         self.paths = paths

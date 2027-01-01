@@ -57,25 +57,20 @@ public struct OpenCodeProcess: Sendable, Equatable {
 /// already running (`snapshot`). A Desktop launch is open once a process of the
 /// OpenCode bundle exists that is not in that snapshot (or, when it is in it, one
 /// that began after the launch, which is a reused PID). Without a snapshot the
-/// start time decides. A CLI or V2 launch has no app, so it is open once the
-/// launcher has kept running for a moment after `opening`. A launch that shows
-/// neither within `patience` is reported as still starting, never as protected.
+/// start time decides. A launch that shows no such process within `patience` is
+/// reported as still starting, never as protected.
 public struct OpenDetector: Sendable, Equatable {
-    public enum Mode: Sendable, Equatable { case desktopApp, cli }
     public enum Verdict: Sendable, Equatable { case waiting, open, stillStarting }
 
     public static let patience: TimeInterval = 60
-    public static let cliSettle: TimeInterval = 2
 
-    public let mode: Mode
     public let openingAt: Date
     /// When the launch began; start times are compared with this.
     public let launchedAt: Date
     /// PIDs of OpenCode before the launch; nil when they could not be listed.
     public let snapshot: Set<Int32>?
 
-    public init(mode: Mode, openingAt: Date, launchedAt: Date? = nil, snapshot: Set<Int32>? = nil) {
-        self.mode = mode
+    public init(openingAt: Date, launchedAt: Date? = nil, snapshot: Set<Int32>? = nil) {
         self.openingAt = openingAt
         self.launchedAt = launchedAt ?? openingAt
         self.snapshot = snapshot
@@ -90,25 +85,14 @@ public struct OpenDetector: Sendable, Equatable {
 
     public func newProcesses(in current: [OpenCodeProcess]) -> [OpenCodeProcess] { current.filter(isNew) }
 
-    public func verdict(now: Date, launcherRunning: Bool, current: [OpenCodeProcess]) -> Verdict {
-        let waited = now.timeIntervalSince(openingAt)
-        switch mode {
-        case .desktopApp:
-            if !newProcesses(in: current).isEmpty { return .open }
-        case .cli:
-            if launcherRunning, waited >= Self.cliSettle { return .open }
-        }
-        return waited >= Self.patience ? .stillStarting : .waiting
+    public func verdict(now: Date, current: [OpenCodeProcess]) -> Verdict {
+        if !newProcesses(in: current).isEmpty { return .open }
+        return now.timeIntervalSince(openingAt) >= Self.patience ? .stillStarting : .waiting
     }
 
-    /// Desktop is expected when the engine reports an OpenCode app; with no answer, assume it.
-    public static func mode(for status: EngineStatus?) -> Mode {
-        guard let opencode = status?.opencode else { return .desktopApp }
-        return opencode.app == nil && opencode.cli != nil ? .cli : .desktopApp
-    }
-
-    /// The OpenCode processes this launch may stop: new ones that descend from
-    /// the launcher's PID through the parent chain, or that were already seen to
+    /// The OpenCode processes this launch may stop: new ones that are the launcher
+    /// itself, which becomes OpenCode 1 Desktop, that descend from its PID through
+    /// the parent chain, or that were already seen to
     /// (`owned`, matched by PID and start time, for after the launcher has exited
     /// and its children have been reparented). A shared session proves nothing.
     /// One that was open before the launch, or that the user opened meanwhile
@@ -119,7 +103,7 @@ public struct OpenDetector: Sendable, Equatable {
     ) -> [OpenCodeProcess] {
         guard snapshot != nil else { return [] }
         return newProcesses(in: current).filter { process in
-            if let launcher, descends(process.pid, launcher) { return true }
+            if let launcher, process.pid == launcher || descends(process.pid, launcher) { return true }
             return owned.contains { $0.pid == process.pid && $0.started == process.started }
         }
     }
