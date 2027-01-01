@@ -38,13 +38,6 @@ are unchanged. With key agents denied, the AWS socket-path outbound deny also
 changes from one to zero; other credential socket denies are unchanged.
 The required gate and the full matrix run this file.
 
-### Offline checker comparison
-
-See [Pi checker comparison](CHECKER-COMPARISON.md) for the baseline argument,
-disposable fixtures, generated observations and policy dispositions. Two fresh
-runs should produce identical normalized verdict records. This comparison is
-not a required CI gate and does not qualify a checker replacement.
-
 ### OpenCode 1 and 2
 
 The V1 native suites remain pinned to 1.18.33. V2 uses `@opencode/cli@2.0.32`.
@@ -259,15 +252,7 @@ OpenCode Guard's engine folder, and step 7 the rules for OpenCode's package
 stores, `bin` folder and model catalog. The original source commit is
 `9242c1ad45c895efd63e903e1b27d7bab53620ad`; the bundled cc-safety-net is currently 2.9.1.
 
-`node test/grok-checker.mjs` sends shell events directly to the Grok hook using a
-session policy fixture. The native Grok 1.0.97 Agent Client Protocol observation
-used a disposable home, the process-local plugin and a scripted model. It
-covered the allowed `pwd` call and the shell hook denying a `core.hooksPath`
-write. The native process ran outside Agent Guard's generated Seatbelt
-profile. Filesystem containment requires the separate macOS launcher fixture.
-
-`node test/grok.mjs` runs the direct hook fixture, checks the generated plugin
-arguments and hook command with a stand-in Grok 1.0.97, and tests the Grok harness with a stand-in grok under the real
+`node test/grok.mjs` tests the Grok harness with a stand-in grok under the real
 launcher and Seatbelt in a disposable home: plain, scripted and nested launches,
 the refused arguments and resumes, the writable and write-protected `~/.grok`
 paths, the credential set and the peer command. `zsh test/grok-install.sh` installs

@@ -107,10 +107,16 @@ central limitation of this design, and classes 1 and 2 above are where it bites.
 | 4 | The profile, for the assets it names; the exceptions in SECURITY.md are accepted. |
 | 5, 6 | The Seatbelt profile. Enforced. |
 
-Grok has no assured checker coverage for classes 1-inside-the-grant and 2.
-The Grok 1.0.97 local agent stdio launcher requests one process-local shell hook.
-Grok can suppress it. A startup warning leaves review of shell commands with the
-operator. Other Grok sessions have no Agent Guard command checker.
+Grok has no checker for classes 1-inside-the-grant and 2; a warning at each launch
+leaves review of its shell commands with the operator. Releases up to 2026.12.23
+requested one process-local shell hook, for `grok agent stdio` on exactly Grok
+1.0.97. It was removed as disproportionate: Grok could drop it without telling the
+launcher, so no session could count on it, it covered one mode of one version, and
+it added a policy snapshot, a generated plugin and a Node process per command.
+What remains is unchanged: the profile for class 1 outside the grant and classes
+3 to 6, the warning, and operator review. Totals: command checkers Agent Guard
+requests go from 4 to 3 (OpenCode, Pi and OMP), generated session plugins from 1 to
+0; write grants and denials are unchanged.
 
 Two consequences follow, and they pull in opposite directions.
 

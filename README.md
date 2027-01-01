@@ -29,9 +29,8 @@ inside permitted write locations can still be changed or deleted; keep backups
 and review changes before running them outside the guard. Reads outside the
 applicable denies remain broad. The operating system sandbox is the enforcement
 boundary; plugins and analyzers cannot replace it. OpenCode, Pi and OMP check
-shell commands with cc-safety-net. Ordinary Grok sessions run without a checker.
-Grok 1.0.97 local agent stdio has handled the shell hook in a native session.
-The launcher warns because Grok does not report whether each session loaded it.
+shell commands with cc-safety-net. Grok sessions run without a checker.
+The launcher warns about that at each start.
 
 ## Install and first run
 

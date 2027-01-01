@@ -40,9 +40,7 @@ agents. It guards OpenCode, Pi, Oh My Pi (OMP) and Grok. Each harness, and
 every process it starts, runs under `/usr/bin/sandbox-exec`. OpenCode, Pi and OMP
 check shell commands with cc-safety-net. Pi and OMP use the project-based
 profile and launcher adopted from pi-sandbox-guard (design decision D17).
-For supported local `grok agent stdio` sessions on Grok 1.0.97, the launcher
-requests a process-local shell hook and warns that the host has not confirmed
-loading. Other Grok sessions run without Agent Guard's shell checker.
+Grok sessions run without a command checker, and each launch says so.
 Statements about Pi below apply to OMP too unless they name one runtime.
 
 The trust assumptions behind the boundaries described here, the damage classes
@@ -469,7 +467,7 @@ Pi and OMP use the adopted project profile and cc-safety-net shell checker.
   OMP folders a session may write comes from pi-sandbox-guard's observation of
   OMP 17.2.10 and was not rechecked against later OMP versions. The later check
   of OMP 19.4.1 covered shell-tool delivery only, not this list
-  ([docs/CHECKER-COMPARISON.md](docs/CHECKER-COMPARISON.md)).
+  ([record](https://github.com/ebrindley/AgentGuard/blob/v2026.12.23/docs/CHECKER-COMPARISON.md#native-shell-tool-delivery-on-cc-safety-net-290)).
 - **Project config names can arrive inside moved folders.** A
   Pi or OMP session cannot create or change `.opencode`, `opencode.json`,
   `opencode.jsonc`, `tui.json`, `tui.jsonc` or `.cc-safety-net` in its project,
