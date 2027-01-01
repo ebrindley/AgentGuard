@@ -24,14 +24,7 @@
         "workflows": [
           ".github/workflows/full.yml"
         ],
-        "selectedChecks": [
-          "suites (macos-15)",
-          "suites (macos-26)",
-          "migrate-pi (macos-15)",
-          "migrate-pi (macos-26)",
-          "opencode-v2 (macos-15)",
-          "opencode-v2 (macos-26)"
-        ],
+        "selectedChecks": ["full-tests"],
         "events": [
           "push",
           "workflow_dispatch"

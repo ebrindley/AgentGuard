@@ -36,7 +36,7 @@ retain their existing policy.
 ## What Agent Guard is
 
 Agent Guard is a macOS Seatbelt write-containment boundary for terminal coding
-agents. Release 2026.12.23 guards OpenCode, Pi, Oh My Pi (OMP) and Grok. Each harness, and
+agents. It guards OpenCode, Pi, Oh My Pi (OMP) and Grok. Each harness, and
 every process it starts, runs under `/usr/bin/sandbox-exec`. OpenCode, Pi and OMP
 check shell commands with cc-safety-net. Pi and OMP use the project-based
 profile and launcher adopted from pi-sandbox-guard (design decision D17).
@@ -51,7 +51,7 @@ they address and the layer that covers each are in
 
 ### OpenCode
 
-Stable 2026.12.23 supports OpenCode 1.18.33 and newer V1 releases, plus
+Agent Guard supports OpenCode 1.18.33 and newer V1 releases, plus
 OpenCode 2.0.32 and 2.1.1. The 2.1.1 qualification covers macOS 26.7.1 arm64
 with isolated application and service data. First-launch onboarding and
 production-account upgrades remain unqualified. The native V2 fixtures also pass
@@ -317,8 +317,8 @@ behind linked ancestors. These changes follow the 0.2.0 prerelease.
   accepted by Gatekeeper is installed whatever the service intended, as with
   the vendor's own updater, since the harness vendor's released code is
   trusted ([threat model](docs/THREAT-MODEL.md#2-trust-boundaries)). The offer
-  is a dialog you answer, unless you turned on automatic updates in the
-  Agent Guard app, which then accepts it for you.
+  is a dialog you answer, unless automatic updates are on in the Agent Guard
+  app, as they are by default; the app then accepts it for you.
 - Work a shared Grok leader runs. Agent Guard covers the Grok process its
   launcher starts, interactive or headless (`grok -p`), and the tools that run
   in that process. Work sent to a leader already running outside Agent Guard,
@@ -344,9 +344,9 @@ behind linked ancestors. These changes follow the 0.2.0 prerelease.
   at every start and merge it as global configuration, plugins and MCP commands
   included (OpenCode 1.18.34). An agent can add an entry for a server it
   controls. The next OpenCode start runs what that server names, under the guard
-  for a guarded start and with full authority otherwise. Planned: before the
-  composition release (step 10e of the plan), this is protected, checked at
-  launch or accepted in writing ([docs/DESIGN.md](docs/DESIGN.md#9-code-in-writable-folders), section 9).
+  for a guarded start and with full authority otherwise. Not
+  planned: the release that was to settle this was withdrawn
+  ([docs/DESIGN.md](docs/DESIGN.md#15-risks-and-open-decisions), decision D12).
 - **Older plugins share `state/rules.json`.** Each launch writes its resolved
   ALLOW, READ ONLY and DENY paths to a protected per-launch snapshot, which its
   plugin reads. It still writes them to the shared `state/rules.json`, which
@@ -361,7 +361,8 @@ behind linked ancestors. These changes follow the 0.2.0 prerelease.
   names match the path a write resolves to, so a root reached through a link,
   such as `~/.pi/agent` linked into a dotfiles folder, stays writable, and so do
   OMP's other roots (`~/.omp-*`, `~/.omp.*`, `~/.omp_*`). Pi and OMP load what is
-  written there at their next start. Planned: step 10c.
+  written there at their next start. Not planned: the shared protections this
+  waited for were withdrawn (DESIGN.md decision D12).
 - **The shared service opt-out is a default, not a protection.** The installer
   sets `disabled: true` in `~/.config/opencode/service.json` so that direct
   `opencode` commands stop leaving OpenCode 2's shared service running

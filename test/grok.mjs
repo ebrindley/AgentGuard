@@ -67,6 +67,11 @@ const exec = (file, args, extra = {}, cwd = project) =>
   spawnSync(file, args, { cwd, env: { ...env, ...extra }, encoding: 'utf8', timeout: 20000 });
 const launch = (args, extra, cwd) => exec(shim, args, extra, cwd);
 const probe = (command, extra = {}) => launch([], { AG_PROBE: command, ...extra });
+// A command Seatbelt stopped, as opposed to one that failed for another reason.
+function denied(r, what) {
+  assert.notEqual(r.status, 0, what);
+  assert.match(r.stderr, /operation not permitted/i, what);
+}
 const ok = (message) => console.log(`ok   ${message}`);
 const checkerWarning = (result, expected) => {
   const warning = result.stderr.split('\n').find(line => line.startsWith('agent-guard: WARNING: '));
@@ -213,15 +218,14 @@ for (const file of writable) {
   assert.equal(r.status, 0, `${file} should be writable: ${r.stderr}`);
 }
 for (const file of guarded) {
-  const r = probe(`: >> ${q(file)}`);
-  assert.notEqual(r.status, 0, `${file} should not be writable`);
+  denied(probe(`: >> ${q(file)}`), `${file} should not be writable`);
 }
 for (const command of [`/bin/mv ${q(join(grok, 'bin'))} ${q(join(grok, 'bin-moved'))}`, `/bin/mv ${q(join(grok, 'config.toml'))} ${q(join(grok, 'config.old'))}`,
   `/bin/mv ${q(join(grok, 'hooks'))} ${q(join(grok, 'hooks-moved'))}`, `/bin/rm ${q(join(home, '.local/bin/grok'))}`,
   `/bin/ln -sf /bin/ls ${q(join(home, '.local/bin/grok'))}`, `/bin/rm -r ${q(join(grok, 'downloads'))}`,
   `/bin/mv ${q(join(grok, 'config.toml.tmp'))} ${q(join(grok, 'config.toml'))}`]) {
   put(join(grok, 'config.toml.tmp'), '');
-  assert.notEqual(probe(command).status, 0, command);
+  denied(probe(command), command);
 }
 ok('skills, agents, workflows, plugins, memory, sessions, auth.json, caches and the project stay writable; settings, hooks, executables, the link and the registry targets do not');
 
@@ -229,17 +233,17 @@ ok('skills, agents, workflows, plugins, memory, sessions, auth.json, caches and 
 for (const file of ['.ssh/id_test', '.aws/credentials', '.netrc', '.npmrc', '.git-credentials', '.config/git/credentials', '.gnupg/key',
                     '.secrets/token', '.docker/config.json', '.kube/config', '.config/gcloud/credentials.db', '.azure/msal_token_cache.json',
                     '.pypirc', '.password-store/site.gpg'].map((f) => join(home, f))) {
-  assert.notEqual(probe(`/bin/cat ${q(file)} > /dev/null`).status, 0, `${file} must not be readable`);
-  assert.notEqual(probe(`: >> ${q(file)}`).status, 0, `${file} must not be writable`);
+  denied(probe(`/bin/cat ${q(file)} > /dev/null`), `${file} must not be readable`);
+  denied(probe(`: >> ${q(file)}`), `${file} must not be writable`);
 }
 for (const name of ['.env', '.env.local']) {
-  assert.notEqual(probe(`/bin/cat ${q(join(project, name))} > /dev/null`).status, 0, `${name} must not be readable`);
-  assert.notEqual(probe(`: >> ${q(join(project, name))}`).status, 0, `${name} must not be writable`);
+  denied(probe(`/bin/cat ${q(join(project, name))} > /dev/null`), `${name} must not be readable`);
+  denied(probe(`: >> ${q(join(project, name))}`), `${name} must not be writable`);
 }
 for (const name of ['.env.example', '.env.sample', '.env.template'])
   assert.equal(probe(`/bin/cat ${q(join(project, name))} > /dev/null`).status, 0, `${name} stays readable`);
 assert.equal(probe(`/bin/cat ${q(join(home, '.config/gh/config.yml'))} > /dev/null`).status, 0);
-assert.notEqual(probe(`: >> ${q(join(home, '.config/gh/config.yml'))}`).status, 0);
+denied(probe(`: >> ${q(join(home, '.config/gh/config.yml'))}`), 'gh configuration must not be writable');
 ok('credential files and .env files are unreadable and unwritable, template names are readable, gh configuration is readable and not writable');
 
 // Git hooks: every repository's hooks are write-denied except Git's samples, and
@@ -253,13 +257,13 @@ ok('credential files and .env files are unreadable and unwritable, template name
   assert.equal(probe(`/usr/bin/git init -q ${q(join(project, 'new-repo'))}`).status, 0, 'git init');
   for (const command of [`: > ${q(join(hooks, 'pre-commit'))}`, `/bin/mv ${q(join(hooks, 'pre-commit.sample'))} ${q(join(hooks, 'pre-commit'))}`,
     `/bin/mkdir -p ${q(join(repo, '.git/modules/m/hooks'))} && : > ${q(join(repo, '.git/modules/m/hooks/post-checkout'))}`])
-    assert.notEqual(probe(command).status, 0, command);
+    denied(probe(command), command);
   for (const command of [`: > ${q(join(hooks, 'new.sample'))}`, `/bin/mkdir -p ${q(join(repo, 'src/hooks'))} && : > ${q(join(repo, 'src/hooks/use.ts'))}`])
     assert.equal(probe(command).status, 0, command);
   mk(active);
   git('-C', repo, 'config', 'core.hooksPath', active);
   for (const [cwd, args] of [[repo, []], [worktree, []], [project, ['--cwd', 'repo']], [project, ['--cwd=wt']]]) {
-    assert.notEqual(launch(args, { AG_PROBE: `: > ${q(join(active, 'pre-commit'))}` }, cwd).status, 0, `core.hooksPath from ${cwd}`);
+    denied(launch(args, { AG_PROBE: `: > ${q(join(active, 'pre-commit'))}` }, cwd), `core.hooksPath from ${cwd}`);
     assert.equal(launch(args, { AG_PROBE: `: > ${q(join(project, 'beside'))}` }, cwd).status, 0, `beside core.hooksPath from ${cwd}`);
   }
   git('-C', repo, 'config', 'core.hooksPath', project);

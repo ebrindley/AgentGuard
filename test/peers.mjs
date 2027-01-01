@@ -41,6 +41,11 @@ function launch(parent, command) {
     : [join(bin, parent), '/bin/zsh', '-f', '-c', command];
   return spawnSync('/bin/zsh', args, { cwd: project, env, encoding: 'utf8', timeout: 15000 });
 }
+// A command Seatbelt stopped, as opposed to one that failed for another reason.
+function denied(r, what) {
+  assert.notEqual(r.status, 0, what);
+  assert.match(r.stderr, /operation not permitted/i, what);
+}
 for (const parent of ['opencode', 'pi', 'omp']) {
   for (const name of peers) {
     const r = launch(parent, `${name} --model fixture 'prompt with spaces'`);
@@ -103,7 +108,7 @@ for (const parent of ['opencode', 'pi', 'omp']) {
   const lockRefreshed = launch(parent, `/usr/bin/touch ${quote(claudeLock)}`);
   assert.equal(lockRefreshed.status, 0, `${parent}: Claude's lock refresh\n${lockRefreshed.stderr}`);
   const lockChild = launch(parent, `/bin/mkdir ${quote(claudeLock + '/x')}`);
-  assert.notEqual(lockChild.status, 0, `${parent}: nothing may be created inside the lock folder`);
+  denied(lockChild, `${parent}: nothing may be created inside the lock folder`);
   assert.ok(!existsSync(join(claudeLock, 'x')));
   const lockReleased = launch(parent, `/bin/rmdir ${quote(claudeLock)}`);
   assert.equal(lockReleased.status, 0, `${parent}: Claude's lock release\n${lockReleased.stderr}`);
@@ -111,7 +116,7 @@ for (const parent of ['opencode', 'pi', 'omp']) {
   for (const relative of ['.codex/shell_snapshots/test', '.codex/memories_1.sqlite', '.codex/archived_sessions/state_5.sqlite', '.codex/backup/.codex/state_5.sqlite', '.claude/session-env/test', '.claude/shell-snapshots/test',
                           '.claude.json.backup', '.claude.json.lock.x', '.claude.json.tmp.x', '.claude.json.tmp.1.ab/nested']) {
     mkdirSync(dirname(join(home, relative)), { recursive: true });
-    assert.notEqual(launch(parent, `/usr/bin/touch ${quote(join(home, relative))}`).status, 0);
+    denied(launch(parent, `/usr/bin/touch ${quote(join(home, relative))}`), `${parent}: ${relative} must not be writable`);
   }
   // The other harnesses' policy and executable files stay write-protected whatever they grant to runtime state.
   for (const relative of ['.claude/settings.json', '.claude/settings.local.json', '.claude/hooks/hook.sh', '.claude/commands/c.md',
@@ -119,11 +124,10 @@ for (const parent of ['opencode', 'pi', 'omp']) {
                           '.grok/config.toml', '.grok/sandbox.toml', '.grok/requirements.toml', '.grok/managed_config.toml', '.grok/trusted_folders.toml',
                           '.grok/hooks/hook.json', '.grok/hooks-paths', '.grok/bin/grok', '.grok/downloads/grok-1', '.grok/vendor/rg', '.grok/bundled/s', '.grok/bundles/s']) {
     mkdirSync(dirname(join(home, relative)), { recursive: true });
-    assert.notEqual(launch(parent, `/usr/bin/touch ${quote(join(home, relative))}`).status, 0, `${parent}: ${relative} must not be writable`);
+    denied(launch(parent, `/usr/bin/touch ${quote(join(home, relative))}`), `${parent}: ${relative} must not be writable`);
   }
   for (const path of [join(release, 'peers/codex'), join(home, '.codex/config.toml'), join(home, 'outside')]) {
-    const r = launch(parent, `/usr/bin/touch ${quote(path)}`);
-    assert.notEqual(r.status, 0, `${parent}: protected write ${path}`);
+    denied(launch(parent, `/usr/bin/touch ${quote(path)}`), `${parent}: protected write ${path}`);
   }
   assert.equal(launch(parent, `/usr/bin/touch ${quote(join(project, 'edited'))}`).status, 0);
   const shell = launch(parent, `${quote(process.execPath)} ${quote(join(root, 'test/peer-shell.mjs'))} ${quote(join(release, 'profiles/opencode/plugin.js'))}`);
