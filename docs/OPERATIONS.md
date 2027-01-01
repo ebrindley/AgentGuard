@@ -546,11 +546,13 @@ the switch and names what to do.
 
 ## Updates and sessions
 
-If a previously bound Pi or OMP executable has been removed, an update keeps its
-binding and compatibility launcher and continues with the other installed runtimes.
+If a previously bound Pi or OMP executable, or the Node recorded for Pi, has been
+removed, an update keeps its binding and compatibility launcher and continues with
+the other installed runtimes. It puts the launcher in `~/.local/bin` back if that was
+deleted too.
 Direct launches and `agent-guard bind --check` report the stale binding. Rebind
-a moved executable from Terminal. An existing broken executable or Node binding
-still fails the update.
+a moved executable from Terminal. An executable or Node that is there but cannot be
+used still fails the update.
 
 OpenCode terminal and desktop, Grok, Pi and OMP launches check GitHub's latest
 stable release once before starting the agent. The lookup has a two-second total
@@ -985,8 +987,8 @@ that path then starts Grok outside Agent Guard, even when a new terminal's
 `PATH` still finds Agent Guard's launcher. Both `agent-guard doctor` and
 `agent-guard version` report the changed link. Run the installer again to
 restore it. If the recorded external executable is
-removed while the guard link is in place, Agent Guard can still update the other
-harnesses. It keeps the link and its uninstall record, and reports the skipped
+removed, Agent Guard can still update the other harnesses. It keeps the link, or
+puts it back if it was deleted too, and its uninstall record, and reports the skipped
 Grok runtime checks. To use Grok again, reinstall Grok and rerun the Agent Guard
 installer.
 

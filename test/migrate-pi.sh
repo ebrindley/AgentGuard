@@ -708,6 +708,26 @@ rc=$?
   /usr/bin/grep -qF 'skip pi --version through bin/pi: recorded executable removed' "$out" &&
   /usr/bin/grep -qF "pi=$home/.local/$pkg" "$conf" &&
   pass 'an absent bound Pi keeps its records while other harnesses update' || { fail 'update with removed Pi'; show }
+label='update after removing Pi and its launcher'
+restore npm-installed
+/bin/rm -r -- "$home/.local/$pkg" "$lb/pi"
+point= ag update
+rc=$?
+(( rc == 0 )) && /usr/bin/cmp -s "$lb/pi" "$engine/current/profiles/pi/launchers/pi" && pass 'the launcher is put back' || { fail "update (exit $rc)"; show }
+label='update after removing the recorded Node'
+for node_path in "$home/.nvm/versions/node/v20.0.0/bin/node" /etc/hosts; do
+  restore npm-installed
+  /usr/bin/sed -i '' "s|^node=.*|node=$node_path|" "$conf"
+  point= ag update
+  rc=$?
+  if [[ -e $node_path ]]; then
+    (( rc != 0 )) && /usr/bin/jq -e '.version == "0.0.1"' "$state/stamp.json" >/dev/null && /usr/bin/grep -qF "FAIL recorded node=$node_path" "$out" &&
+      pass 'a Node that is there but unusable still stops the update' || { fail "update (exit $rc)"; show }
+  else
+    (( rc == 0 )) && /usr/bin/grep -qxF "node=$node_path" "$conf" && /usr/bin/grep -qF 'Pi cannot start: the Node recorded for it' "$out" &&
+      pass 'a removed Node keeps its binding, is named, and the update goes through' || { fail "update (exit $rc)"; show }
+  fi
+done
 print -r -- v0.0.1 > "$served/latest.txt"
 
 label='npm replaces the legacy launch entry'

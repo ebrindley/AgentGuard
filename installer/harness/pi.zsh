@@ -169,12 +169,14 @@ ag_pi_js_node() {
   return 1
 }
 
-# A removed external runtime can keep its binding for recovery while other harnesses update.
-ag_pi_runtime_removed() {  # pi|omp, recorded path
+# A removed external runtime, or the Node recorded for Pi, can keep its binding for
+# recovery while other harnesses update. The launcher in ~/.local/bin may have been
+# deleted with the runtime; the switch puts it back.
+ag_pi_runtime_removed() {  # pi|omp|node, recorded path
   local rt=$1 target=$2 lib="$engine/current/profiles/pi/scripts/lib-ops.sh"
-  [[ $rt == (pi|omp) && $target == /* && $target == ${target:A} &&
+  [[ $rt == (pi|omp|node) && $target == /* && $target == ${target:A} &&
      $target != "$engine"/* && ! -e $target && ! -L $target && -r $lib ]] || return 1
-  ag_pi_owns_launcher "$pi_bin/$rt" || return 1
+  [[ $rt == node || ( ! -e $pi_bin/$rt && ! -L $pi_bin/$rt ) ]] || ag_pi_owns_launcher "$pi_bin/$rt" || return 1
   ag_stamp_harnesses
   (( ${reply[(Ie)pi]} )) && ! ag_pi_write_root "$target" "$lib"
 }
@@ -559,7 +561,7 @@ undo_pi_extension() {
 # the per-user temp folder, because Pi refuses the home folder as a project. A
 # runtime with no binding and no CLI the launcher finds is skipped and named.
 ag_h_pi_gate() {
-  local rt label temp work out err
+  local rt label temp work out err node
   local -a lines errs
   integer rc
   ag_scratch_dir || { ag_failed+=("FAIL cannot create a folder in $REPLY"); return }
@@ -567,6 +569,11 @@ ag_h_pi_gate() {
   for rt label in pi Pi omp OMP; do
     if ag_pi_conf_get "$rt" && ag_pi_runtime_removed "$rt" "$REPLY"; then
       ag_say "skip $rt --version through bin/$rt: recorded executable removed; keeping its binding"
+      continue
+    fi
+    if [[ $rt == pi ]] && ag_pi_conf_get node && node=$REPLY && ag_pi_runtime_removed node "$node"; then
+      ag_say "skip pi --version through bin/pi: recorded Node removed; keeping its binding"
+      ag_pi_notes+=("Pi cannot start: the Node recorded for it, $node, was removed. Install Node, then run agent-guard bind")
       continue
     fi
     out=$(ag_pi_clean_env; cd "$work/project" && ag_bounded 20 /usr/bin/env "PI_PROJECT=$work/project" "TMPDIR=$temp/" "$engine/bin/$rt" --version 2>"$work/$rt.err")

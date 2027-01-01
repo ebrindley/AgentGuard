@@ -56,11 +56,13 @@ ag_grok_resolve() {
   ag_grok_exec=$(<"$grok_record")
 }
 
-# An installed shim can outlive the external Grok it replaced. Keep the recorded
-# path for uninstall; a damaged kept copy or a non-executable file still fails.
+# An installed shim can outlive the external Grok it replaced, or be deleted with
+# it; the switch then puts the shim back. Keep the recorded path for uninstall; a
+# damaged kept copy, a non-executable file or anything else at the shim still fails.
 ag_grok_runtime_removed() {
   local t
-  [[ -r $grok_record ]] && ag_grok_shim_owned || return 1
+  [[ -r $grok_record ]] || return 1
+  ag_grok_shim_owned || [[ ! -e $grok_shim && ! -L $grok_shim ]] || return 1
   t=$(<"$grok_record")
   [[ $t == /* && ${t:A} != "$engine"/* && ! -e $t && ! -x $grok_default ]] || return 1
   ag_stamp_harnesses
