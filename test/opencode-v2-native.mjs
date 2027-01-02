@@ -15,7 +15,7 @@ import { startModel } from "./scripted-model.mjs"
 assert.equal(process.versions.node.split(".")[0], "24")
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..")
 const cli = realpathSync(process.env.AG_TEST_OPENCODE)
-const modes = ["cli", "gui", "gui-disabled", "doctor", "managed-cli", "gui-signal", "gui-server-stop", "routing", "plugins", "mixed-plugins", "auth"]
+const modes = ["cli", "gui", "gui-disabled", "gui-port-busy", "doctor", "managed-cli", "gui-signal", "gui-server-stop", "routing", "plugins", "mixed-plugins", "auth"]
 const selected = process.argv[2] ? [process.argv[2]] : modes.filter(mode => mode !== "auth")
 assert.ok(selected.every(mode => modes.includes(mode)))
 const accountHome = realpathSync(homedir())
@@ -64,7 +64,8 @@ for (const mode of selected) {
   const reservation = createServer()
   await new Promise(resolve => reservation.listen(0, "127.0.0.1", resolve))
   const servicePort = reservation.address().port
-  await new Promise(resolve => reservation.close(resolve))
+  // gui-port-busy keeps the saved port taken by a listener that never answers.
+  if (mode !== "gui-port-busy") await new Promise(resolve => reservation.close(resolve))
   // gui-disabled turns on the service opt-out, which the desktop ignores.
   writeFileSync(join(config, "service.json"), JSON.stringify(mode === "gui-disabled" ? { port: servicePort, disabled: true } : { port: servicePort }))
   writeFileSync(join(config, "opencode.json"), JSON.stringify({
@@ -388,7 +389,14 @@ for (const mode of selected) {
     assert.doesNotMatch(responses, /DENIED-FIXTURE-CONTENT/)
     assert.match(responses, /\\"state\\":\\"active\\"/)
     assert.match(responses, /\\"availability\\":\\"observed\\"/)
-    if (mode.startsWith("gui")) assert.equal(readFileSync(join(project, "server-url"), "utf8"), `http://127.0.0.1:${servicePort}`, "the desktop must use the launcher's server")
+    if (mode === "gui-port-busy") {
+      assert.match(readFileSync(join(project, "server-url"), "utf8"), /^http:\/\/127\.0\.0\.1:\d+$/)
+      assert.notEqual(readFileSync(join(project, "server-url"), "utf8"), `http://127.0.0.1:${servicePort}`, "the desktop must use the temporary port")
+      assert.match(readFileSync(join(home, "Agent Guard/last-launch-opencode.log"), "utf8"), new RegExp(`port ${servicePort} is in use\\. Retrying once on a temporary loopback port`))
+      assert.equal(JSON.parse(readFileSync(join(config, "service.json"), "utf8")).port, servicePort, "the saved port must not change")
+      assert.ok(reservation.listening, "the process holding the port must be left alone")
+      reservation.closeAllConnections(); reservation.close()
+    } else if (mode.startsWith("gui")) assert.equal(readFileSync(join(project, "server-url"), "utf8"), `http://127.0.0.1:${servicePort}`, "the desktop must use the launcher's server")
     if (mode === "gui-disabled") assert.equal(JSON.parse(readFileSync(join(config, "service.json"), "utf8")).disabled, true)
     const service = spawnSync(cli, ["service", "status"], { env, encoding: "utf8", timeout: 10000 })
     assert.match(service.stdout.trim(), mode === "gui-disabled" ? /^(stopped|disabled)$/ : /^stopped$/, "private or GUI-owned server must not survive its owner")

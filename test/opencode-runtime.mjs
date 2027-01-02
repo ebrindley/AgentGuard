@@ -283,7 +283,9 @@ function managed(responses, script, tty = "") {
       fail() { print -ru2 -- "$*"; exit 2; }
       note() { :; }
       record_app_projects() { :; }
-      sleep() { :; }
+      # Waits pass on the launcher's clock without taking real time.
+      typeset -F SECONDS
+      sleep() { (( SECONDS += $1 )); }
       fake() {
         [[ $1 == -D ]] && shift 2
         if [[ \${2:-} == service ]]; then
@@ -307,7 +309,9 @@ function managed(responses, script, tty = "") {
       ? (spawnSync("/usr/bin/expect", ["-f", join(root, "test/tty.exp"), join(dir, "out"), tty, "/bin/zsh", "-fc", body, ...args], { encoding: "utf8", timeout: 20000 }),
          { status: 0, stderr: "", stdout: readFileSync(join(dir, "out"), "utf8") })
       : spawnSync("/bin/zsh", ["-fc", body, ...args], { encoding: "utf8", timeout: 20000 })
-    return { ...result, probes: Number(readFileSync(join(dir, "probes"), "utf8")) }
+    const starts = join(dir, "starts")
+    return { ...result, probes: Number(readFileSync(join(dir, "probes"), "utf8")),
+      starts: existsSync(starts) ? readFileSync(starts, "utf8").trim().split("\n") : [] }
   } finally { rmSync(dir, { recursive: true, force: true }) }
 }
 const classify = response => managed([response], 'opencode_service_state cli; print -r -- "$REPLY"').stdout.trim()
@@ -353,9 +357,77 @@ for (const response of ["0:stopped", "0:disabled", "1:", "0:starting"]) {
   assert.equal(result.status, 2)
   assert.match(result.stderr, /did not become ready/)
   assert.equal(result.stdout, "")
-  assert.equal(result.probes, 61)
+  // 30 seconds of 0.25-second waits, less the time the probes themselves take.
+  assert.ok(result.probes > 61 && result.probes <= 122, String(result.probes))
 }
 console.log("ok OpenCode V2 service status: running, inactive and unknown for the incumbent check and readiness wait")
+
+const bindError = "Error: Managed service port 49374 on 127.0.0.1 is already in use by PID 2881."
+const serve = "-D GUI=0 cli serve --service --hostname 127.0.0.1"
+const running = "0:http://127.0.0.1:4096"
+function failedStart(error, recheck = "0:disabled", retry = running) {
+  // Reap a failed fixture server before returning its inactive readiness probe.
+  return managed(["0:disabled", "0:disabled", recheck, retry], `
+    functions -c opencode_service_state fixture_state
+    opencode_service_state() {
+      fixture_state "$@"
+      if [[ $REPLY == inactive && -n \${opencode_server_pid:-} ]]; then wait $opencode_server_pid || true; fi
+    }
+    functions -c fake fixture_fake
+    fake() {
+      if [[ \${4:-} == serve ]]; then
+        print -r -- "$*" >> "$session/starts"
+        if [[ "$*" != '${serve} --port 0' || '${retry}' != '${running}' ]]; then
+          print -ru2 -- '${error} ${secret}'
+          exit 1
+        fi
+      fi
+      fixture_fake "$@"
+    }
+    note() { print -ru2 -- "$*"; }
+    ${launch}`)
+}
+result = failedStart(bindError)
+assert.equal(result.status, 0, result.stderr)
+assert.deepEqual(result.starts, [serve, serve + " --port 0"])
+assert.match(result.stderr, /49374.*temporary/)
+assert.doesNotMatch(result.stderr, /fixture-secret/)
+assert.equal(result.stdout.trim(), "client app")
+for (const [error, recheck, message] of [
+  [bindError, running, /has a background service/],
+  [bindError, "1:", /unrecognized service status/],
+  ["Error: Failed to start server", "0:disabled", /exited before readiness/],
+]) {
+  result = failedStart(error, recheck)
+  assert.equal(result.status, 2, result.stderr)
+  assert.deepEqual(result.starts, [serve])
+  assert.match(result.stderr, message)
+  assert.doesNotMatch(result.stderr, /fixture-secret/)
+  assert.equal(result.stdout, "")
+}
+result = failedStart(bindError, "0:stopped", "0:stopped")
+assert.equal(result.status, 2, result.stderr)
+assert.deepEqual(result.starts, [serve, serve + " --port 0"])
+assert.match(result.stderr, /49374.*service set port.*server-retry\.log/)
+assert.doesNotMatch(result.stderr, /fixture-secret/)
+assert.equal(result.stdout, "")
+// The first ready probe can describe another service when the launcher's own server has exited.
+result = managed(["0:disabled", running], `
+  functions -c opencode_service_state fixture_state
+  opencode_service_state() {
+    fixture_state "$@"
+    [[ -z \${opencode_server_pid:-} ]] || wait $opencode_server_pid || true
+  }
+  functions -c fake fixture_fake
+  fake() {
+    [[ \${4:-} != serve ]] || exit 1
+    fixture_fake "$@"
+  }
+  ${launch}`)
+assert.equal(result.status, 2, result.stderr)
+assert.match(result.stderr, /exited before readiness/)
+assert.equal(result.stdout, "", "a service the launcher does not own must not get a client")
+console.log("ok OpenCode V2 retries one managed port conflict only while the service remains inactive")
 
 // A server asked to stop (quitting the app, or opencode service stop) ends the
 // launch normally; a crashed one is reported. The client is ended either way.

@@ -146,6 +146,13 @@ incumbent service. Quit the app, rather than only closing its window, to end its
 owned service. Loss of that service closes the client; reopen Agent Guard to
 start a fresh service. Restart to apply a changed Guard List.
 
+If OpenCode reports that its loopback port is in use, which takes it about 15
+seconds, Agent Guard checks again for a running service. If none is active, it
+retries once on a temporary port assigned by macOS. This leaves the other process
+and your saved port alone. The next launch tries the saved port again. For
+recurring conflicts, run `opencode service set port <port>` with an unused port
+number. macOS gives ports from 49152 up to any program, so choose a lower one.
+
 OpenCode's service opt-out, `"disabled": true` in
 `~/.config/opencode/service.json`, does not change the desktop: the app ignores
 it and still uses the service Guard starts. With the opt-out on, server-backed
