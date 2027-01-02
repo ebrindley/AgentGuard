@@ -383,32 +383,64 @@ opencode_service_state() {
   fi
 }
 
-# Desktop and CLI commands without --standalone use a foreground service owned
-# by this launcher. An incumbent is never silently adopted or stopped.
-opencode_managed() {
-  local cli=$1 rc=0 server_rc=0 i
-  shift
-  opencode_service_state "$cli"
+opencode_require_inactive() {
+  opencode_service_state "$1"
   case $REPLY in
     (running) fail 'OpenCode V2 has a background service. Close its clients, run opencode service stop outside Agent Guard, then reopen Agent Guard.' ;;
     (unknown) fail 'OpenCode V2 reported an unrecognized service status. Run opencode service status outside Agent Guard to inspect it.' ;;
   esac
+}
+
+# Starts the service and returns once it is ready. The server writes its own log
+# under its normal writable state root. This launcher's capture is opened before
+# confinement, like the diagnostic probe.
+opencode_start_service() {
+  local cli=$1 output line busy= deadline
+  local -a port_args=()
+  for output in "$session/server.log" "$session/server-retry.log"; do
+    $sandbox -D GUI=0 "${opencode_host_env[@]}" "$cli" serve --service --hostname 127.0.0.1 "${port_args[@]}" > "$output" 2>&1 &
+    opencode_server_pid=$!
+    # OpenCode waits 15 seconds for a busy port before it reports the conflict.
+    # The limit is elapsed time, so that fast status probes cannot end it first.
+    deadline=$(( SECONDS + 30 ))
+    while (( SECONDS < deadline )); do
+      opencode_service_state "$cli"
+      kill -0 $opencode_server_pid 2>/dev/null || break
+      [[ $REPLY == running ]] && return 0
+      sleep 0.25
+    done
+    if [[ -n $busy ]]; then
+      fail "OpenCode V2 port $busy was in use and the temporary port failed. Set another port with opencode service set port <port> and try again. Details: $output"
+    fi
+    if kill -0 $opencode_server_pid 2>/dev/null; then
+      fail "OpenCode V2 server did not become ready; its output is in $output"
+    fi
+    wait $opencode_server_pid 2>/dev/null || true
+    opencode_server_pid=
+    # Only the managed loopback bind error warrants a retry. Never echo the log.
+    IFS= read -r line < "$output" || true
+    [[ $line =~ '^Error: Managed service port ([0-9]{1,5}) on 127\.0\.0\.1 is already in use by ' ]] ||
+      fail "OpenCode V2 server exited before readiness; its output is in $output"
+    busy=$match[1]
+    opencode_require_inactive "$cli"
+    # OpenCode registers the port macOS assigns, leaving the saved port intact.
+    note "OpenCode V2 port $busy is in use. Retrying once on a temporary loopback port."
+    port_args=(--port 0)
+  done
+}
+
+# Desktop and CLI commands without --standalone use a foreground service owned
+# by this launcher. An incumbent is never silently adopted or stopped.
+opencode_managed() {
+  local cli=$1 rc=0 server_rc=0
+  shift
+  opencode_require_inactive "$cli"
   typeset -g opencode_server_pid= opencode_client_pid= opencode_client_done=0
   trap opencode_stop_children EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM HUP
   [[ $mode != gui ]] || opencode_browser_start
-  $sandbox -D GUI=0 "${opencode_host_env[@]}" "$cli" serve --service --hostname 127.0.0.1 > "$session/server.log" 2>&1 &
-  opencode_server_pid=$!
-  # The server writes its own log under its normal writable state root. This
-  # launcher's capture is opened before confinement, like the diagnostic probe.
-  for i in {1..60}; do
-    kill -0 $opencode_server_pid 2>/dev/null || fail "OpenCode V2 server exited before readiness; its output is in $session/server.log"
-    opencode_service_state "$cli"
-    [[ $REPLY == running ]] && break
-    sleep 0.25
-  done
-  [[ $REPLY == running ]] || fail "OpenCode V2 server did not become ready; its output is in $session/server.log"
+  opencode_start_service "$cli"
   # The app may reconnect by spawning a detached replacement. End the client
   # when its original server exits, so a lost service ends this launch's lease.
   trap opencode_client_exited CHLD
